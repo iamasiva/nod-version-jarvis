@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -39,6 +40,7 @@ export const messageInput = z
     threadId: z.uuid().optional(),
     chatClearedAt: z.iso.datetime().nullable().optional(),
     verificationRequestId: z.uuid().optional(),
+    jarvis: z.literal(true).optional(),
   })
   .strict();
 
@@ -122,7 +124,10 @@ export function registerAudioMessages(app: FastifyInstance, dependencies: AppDep
       if (!recording) throw invalid('Choose an audio recording.');
       validateRequestText(rawMessage);
       const input = messageInput
-        .extend({ clientMessageId: z.uuid(), threadId: z.uuid() })
+        .extend({
+          clientMessageId: z.uuid(),
+          threadId: z.uuid(),
+        })
         .refine((value) => !value.approvalAnswer && !value.cardChoice)
         .refine(
           (value) =>
@@ -210,8 +215,11 @@ export function registerAudioMessages(app: FastifyInstance, dependencies: AppDep
       }, pool);
       if (accepted.response) return accepted.response;
       const usageIds = new Set<string>();
-      const transcript = await speech!.transcribe(recording, signal, (usage) =>
-        usageIds.add(usage.id),
+      const transcript = await speech!.transcribe(
+        recording,
+        signal,
+        (usage) => usageIds.add(usage.id),
+        input.jarvis ? { voiceLanguage: true } : undefined,
       );
       signal.throwIfAborted();
       const text = [input.text, transcript].filter(Boolean).join('\n\n');

@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { Message, Task, Turn } from '../../shared/contracts';
 import { isSameDay, type DateFormat } from './date-format';
 
@@ -112,4 +113,18 @@ export function suggestedTaskStatus(
   if (turn.status === 'succeeded') return 'sent';
   if (turn.status === 'waiting') return 'needs_you';
   return turn.status === 'failed' || turn.status === 'cancelled' ? 'idle' : 'working';
+}
+
+export function captionOrText(message: Pick<Message, 'role' | 'text' | 'audioCaption'>) {
+  if (message.role === 'assistant')
+    return message.text.trim()
+      ? message.text
+      : (message.audioCaption?.replaceAll('\n', ' ') ?? message.text);
+  return message.audioCaption ?? message.text;
+}
+
+export function voiceNotes(message: Pick<Message, 'role' | 'attachments' | 'audioCaption'>) {
+  return message.role === 'assistant' && message.audioCaption !== undefined
+    ? message.attachments.filter((file) => file.mimeType.startsWith('audio/'))
+    : [];
 }

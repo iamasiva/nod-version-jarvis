@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { logFailure } from './failure-log.ts';
 import pg from 'pg';
 import { databaseUrl, ownerId } from './config.ts';
@@ -181,6 +182,7 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS feedback_drafts_thread ON feedback_drafts(owner_id,thread_id,created_at);
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS display_text text;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS audio_caption text;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS jarvis boolean NOT NULL DEFAULT false;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS suggestions jsonb;
     CREATE INDEX IF NOT EXISTS messages_task_suggestions ON messages(thread_id) WHERE suggestions IS NOT NULL;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS presentation jsonb;
@@ -253,6 +255,7 @@ export async function initializeDatabase() {
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS rules text NOT NULL DEFAULT '';
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS speech_voice text;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS speech_reply text NOT NULL DEFAULT 'auto' CHECK (speech_reply IN ('auto','voice','always','never'));
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS speech_speed double precision NOT NULL DEFAULT 1 CHECK (speech_speed BETWEEN 0.5 AND 1.5);
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS proactive_paused boolean NOT NULL DEFAULT true;
     ALTER TABLE preferences ALTER COLUMN proactive_paused SET DEFAULT true;
     ALTER TABLE preferences ADD COLUMN IF NOT EXISTS local_keep_out text[] NOT NULL DEFAULT '{}';

@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -26,6 +27,8 @@ import { createSpeech } from '../src/server/speech.ts';
 import { createOpenAISpeechProvider } from '../src/providers/openai/speech.ts';
 import { createElevenLabsSpeechProvider } from '../src/providers/elevenlabs/speech.ts';
 import { registerSpeechSettings } from '../src/server/speech-settings.ts';
+import { registerJarvis } from '../src/server/jarvis.ts';
+import multipart from '@fastify/multipart';
 import {
   defaultPreferences,
   validatePreferences,
@@ -121,6 +124,57 @@ test('speech settings explicitly refresh account voices and keep other voices us
   assert.equal(calls, 3);
 });
 
+test('JARVIS transcribes in the voice language and keeps only the latest ten recordings', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-jarvis-samples-'));
+  const requests: unknown[] = [];
+  const app = Fastify();
+  await app.register(multipart);
+  const store = registerJarvis(app, {
+    directory,
+    speech: createSpeech({
+      id: 'fixture',
+      configured: true,
+      transcriptionConfigured: true,
+      synthesize: () => Promise.reject(new Error('Synthetic unused voice.')),
+      transcribe: async (_audio, _signal, _report, options) => {
+        requests.push(options);
+        return 'Transcripción sintética.';
+      },
+    }),
+  });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const send = (path: string, transcript?: string) => {
+    const body = new FormData();
+    if (transcript !== undefined) body.append('transcript', transcript);
+    body.append('file', new Blob([Buffer.from('synthetic wav')], { type: 'audio/wav' }), 'a.wav');
+    return fetch(origin + path, { method: 'POST', body });
+  };
+  const transcribed = await send('/api/jarvis/transcribe');
+  assert.deepEqual(await transcribed.json(), { text: 'Transcripción sintética.' });
+  assert.deepEqual(requests, [{ voiceLanguage: true }]);
+  for (let index = 0; index < 11; index++)
+    assert.equal((await send('/api/jarvis/samples', `Frase sintética ${index}.`)).status, 200);
+  await store.flush();
+  const saved = (await readdir(directory)).sort();
+  assert.equal(saved.filter((name) => name.endsWith('.json')).length, 10);
+  assert.equal(saved.filter((name) => name.endsWith('.wav')).length, 10);
+  const newest = JSON.parse(
+    await readFile(join(directory, saved.filter((name) => name.endsWith('.json')).at(-1)!), 'utf8'),
+  );
+  assert.deepEqual(
+    { engine: newest.engine, transcript: newest.transcript },
+    { engine: 'browser', transcript: 'Frase sintética 10.' },
+  );
+  assert.equal(
+    saved.some((name) => name.includes('whisper')),
+    false,
+  );
+});
+
 test('speech previews reject unavailable voices, serialize generation and release cancelled requests', async (t) => {
   let calls = 0;
   let started!: () => void;
@@ -203,6 +257,23 @@ test('speech previews reject unavailable voices, serialize generation and releas
     requests.map((request) => request.voice),
     ['openai:coral', 'openai:coral'],
   );
+  await t.test('JARVIS cues are spoken in the default voice and generated once', async () => {
+    const cue = (value: unknown) =>
+      fetch(origin + '/api/speech/cue', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cue: value }),
+      });
+    const before = calls;
+    for (const value of [-1, 5, 1.5, 'Synthetic cue.']) assert.equal((await cue(value)).ok, false);
+    assert.equal(calls, before);
+    const first = await cue(0);
+    assert.equal(first.status, 200);
+    assert.equal(await first.text(), 'synthetic-audio');
+    assert.deepEqual(requests.at(-1), { text: 'Déjame revisar.', voice: 'openai:coral' });
+    assert.equal((await cue(0)).status, 200);
+    assert.equal(calls, before + 1);
+  });
   await t.test('custom preview text is rejected before generation', async () => {
     const before = calls;
     for (const text of ['Olá! Posso ajudar com o teu próximo projeto.', '', '   ', 42, null]) {

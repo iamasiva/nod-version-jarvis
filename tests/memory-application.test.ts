@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1662,6 +1663,25 @@ test('an agent cannot overwrite a skill the owner edited', async () => {
     status: 'updated',
     name: 'agent-flow',
   });
+  const stalled = createLearnedSkills({
+    memory,
+    curator: { id: 'fixture', configured: true, curate: () => new Promise(() => {}) },
+    builtIn: [],
+    redact: (text) => text,
+    prepareTimeoutMs: 50,
+  });
+  const unsaved = await stalled.learn(
+    {
+      action: 'save',
+      name: 'stalled-flow',
+      description: 'Use when testing synthetic flows.',
+      body: 'Synthetic steps.',
+    },
+    randomUUID(),
+  );
+  assert.equal(unsaved.status, 'not_saved');
+  assert.match(String((unsaved as { reason?: string }).reason), /did not answer/);
+  assert.equal(await body('stalled-flow'), undefined);
   assert.deepEqual(
     await skills.learn(
       { action: 'patch', name: 'agent-flow', old: 'rewrite', new: 'patch' },

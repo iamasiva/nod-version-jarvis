@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { plainText } from '../lib/markdown';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Autocomplete } from '@base-ui/react/autocomplete';
@@ -21,6 +22,7 @@ import { ownedArtifactUrl, type ImagePreview } from './attachment-images';
 import { reuseFile } from './file-actions';
 import { Button, Dialog, DialogContent, DialogTitle, SearchField, Skeleton } from './ui';
 import { ArrowUpRight, Search } from './icons';
+import { captionOrText } from '../lib/chat-messages';
 
 function highlighted(text: string, query: string) {
   const terms = [...new Set(query.match(/[\p{L}\p{N}]+/gu) ?? [])]
@@ -288,7 +290,7 @@ export function ChatTools({
                   const message = 'message' in entry ? entry.message : undefined;
                   let snippet = '';
                   if (message) {
-                    const text = plainText(message.audioCaption ?? message.text);
+                    const text = plainText(captionOrText(message));
                     const match = text
                       .toLocaleLowerCase()
                       .indexOf(trimmedQuery.toLocaleLowerCase());

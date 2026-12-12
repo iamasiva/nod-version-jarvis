@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -66,6 +67,14 @@ import { ownerBrowserCommand, stagedLoginBrowser } from './login-fixture.ts';
 import { fakeComputer, fakeWorkspace } from './runtime-fixtures.ts';
 import { accessCookie, accessKey } from '../src/server/access.ts';
 import { withFailureLog } from '../src/ports/failure-log.ts';
+import {
+  joinDraft,
+  readCommands,
+  sendDelayMs,
+  unfinishedExtraMs,
+  waitBeforeSending,
+} from '../src/web/lib/jarvis-turn.ts';
+import { captionOrText, voiceNotes } from '../src/web/lib/chat-messages.ts';
 
 // Shared helpers
 
@@ -10728,4 +10737,69 @@ test('disposing the browser service removes its namespaced disk cache', async ()
   await computer.dispose();
   assert.equal(existsSync(cacheRoot), false);
   await rm(dataRoot, { recursive: true, force: true });
+});
+
+test('JARVIS waits longer for unfinished sentences and obeys spoken hold and send words', () => {
+  const unfinishedDelayMs = sendDelayMs + unfinishedExtraMs;
+  assert.equal(waitBeforeSending('¿Qué hora es en Bogotá?', 5000), 5000);
+  assert.equal(waitBeforeSending('Te voy a pasar el guion', 5000), 5000 + unfinishedExtraMs);
+  assert.equal(waitBeforeSending('Jarvis, voy a grabar este video'), unfinishedDelayMs);
+  assert.equal(waitBeforeSending('Te voy a pasar el guion'), unfinishedDelayMs);
+  assert.equal(waitBeforeSending('Necesito revisar lo siguiente:'), unfinishedDelayMs);
+  assert.equal(waitBeforeSending('Quiero que hagas esto'), unfinishedDelayMs);
+  assert.equal(waitBeforeSending('¿Qué hora es en Bogotá?'), sendDelayMs);
+  assert.equal(waitBeforeSending('Publica el video en Instagram.'), sendDelayMs);
+  assert.deepEqual(readCommands('Espera, busco el guion'), {
+    text: 'busco el guion',
+    hold: true,
+    send: false,
+  });
+  assert.deepEqual(readCommands('Revisa el correo, un momento.'), {
+    text: 'Revisa el correo',
+    hold: true,
+    send: false,
+  });
+  assert.deepEqual(readCommands('Y súbelo hoy. Envíalo'), {
+    text: 'Y súbelo hoy.',
+    hold: false,
+    send: true,
+  });
+  assert.deepEqual(readCommands('envialo ya'), { text: '', hold: false, send: true });
+  assert.deepEqual(readCommands('Espera a Juan en la puerta'), {
+    text: 'Espera a Juan en la puerta',
+    hold: false,
+    send: false,
+  });
+  assert.deepEqual(readCommands('espera busco el guion'), {
+    text: 'busco el guion',
+    hold: true,
+    send: false,
+  });
+  assert.deepEqual(readCommands('Esperanza llega mañana'), {
+    text: 'Esperanza llega mañana',
+    hold: false,
+    send: false,
+  });
+  assert.equal(joinDraft('Primera frase.', 'segunda'), 'Primera frase. segunda');
+  assert.equal(joinDraft('Pegado\n', 'dictado'), 'Pegado\ndictado');
+  assert.equal(joinDraft('', '  hola '), 'hola');
+});
+
+test('a JARVIS reply shows once as a voice note with the full text under it', () => {
+  const clip = { id: 'a', name: 'reply.ogg', mimeType: 'audio/ogg', size: 1, url: '/a' };
+  const file = { id: 'b', name: 'notes.txt', mimeType: 'text/plain', size: 1, url: '/b' };
+  const reply = {
+    role: 'assistant' as const,
+    text: 'Resumen sintético.\n\nDetalle sintético.',
+    audioCaption: 'Resumen sintético.',
+    attachments: [file, clip],
+  };
+  assert.equal(captionOrText(reply), reply.text);
+  assert.deepEqual(voiceNotes(reply), [clip]);
+  assert.equal(captionOrText({ ...reply, text: '', audioCaption: 'Uno.\nDos.' }), 'Uno. Dos.');
+  assert.deepEqual(voiceNotes({ ...reply, audioCaption: undefined }), []);
+  assert.equal(
+    captionOrText({ role: 'user', text: 'Transcripción sintética', audioCaption: 'Nota' }),
+    'Nota',
+  );
 });

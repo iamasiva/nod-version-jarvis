@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -171,6 +172,43 @@ test('an ordinary message format failure makes no claim about an action', async 
     (error: Error & { notRun?: boolean }) => {
       assert.equal(drafts, 2);
       assert.equal(error.notRun, undefined);
+      return true;
+    },
+  );
+});
+
+test('a stalled approval question falls back to a plain question, except for schedules', async () => {
+  const communication = createCommunication({
+    pool: { query: async () => ({ rows: [] }) } as unknown as pg.Pool,
+    ownerId: 'synthetic-owner',
+    confirmationTimeoutMs: 50,
+    review: () => new Promise(() => {}),
+  });
+  const proposal = {
+    turn: { threadId: 'synthetic-thread', turnId: 'synthetic-turn' },
+    action: 'GMAIL_SEND_EMAIL',
+    args: { recipient_email: 'ana@example.test', subject: 'Synthetic report' },
+  };
+  const plain = await communication.describe(proposal);
+  assert.match(plain.question, /^Can Nod go ahead/);
+  await assert.rejects(
+    communication.describe({
+      ...proposal,
+      action: 'NOD_schedule_create',
+      details: {
+        scheduleDefinition: {
+          title: 'Synthetic review',
+          prompt: 'Review only synthetic records.',
+          kind: 'recurring',
+          cron: '0 15 * * *',
+          timeZone: 'UTC',
+          enabled: false,
+        },
+      },
+    }),
+    (error: Error & { notRun?: boolean }) => {
+      assert.match(error.message, /did not answer within/);
+      assert.equal(error.notRun, true);
       return true;
     },
   );
@@ -2603,6 +2641,30 @@ test(
           );
           assert.equal(reviews.length, before);
           await db.pool.query("UPDATE preferences SET rules='' WHERE owner_id=$1", [ownerId]);
+        },
+      );
+      await t.test(
+        'a stalled permission check never approves and leaves the action for the owner',
+        async () => {
+          const turn = await begin('Email Ana the synthetic report.');
+          const stalled = createTrust({
+            pool: db.pool,
+            ownerId,
+            checkTimeoutMs: 50,
+            review: () => new Promise(() => {}),
+          });
+          const verdict = await stalled.check(turn, 'GMAIL_SEND_EMAIL', email('ana@example.test'));
+          assert.equal(verdict.confirm, true);
+          assert.equal(
+            await stalled.readOnly(
+              'CONNECTED_MCP_CALL',
+              { connectionId: randomUUID(), tool: 'records_list', input: { limit: 5 } },
+              { description: 'Read existing records', inputSchema: { type: 'object' } },
+              AbortSignal.timeout(5000),
+            ),
+            false,
+          );
+          await finish(turn.turnId, 'cancelled');
         },
       );
       await t.test(

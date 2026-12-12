@@ -5,6 +5,8 @@ sidebar:
   order: 6
 ---
 
+<!-- Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod -->
+
 Nod remembers lasting facts and preferences about you, so you don't have to repeat yourself.
 
 You can see everything Nod remembers, where it learned it, and change or forget it in **Settings → Memory**.
@@ -28,7 +30,7 @@ Notes come only from your own messages and what you write or paste in **Settings
 
 Background saves and facts you mention in passing are silent: Nod doesn't post a notice in chat. When your message only gives context, Nod reacts to it with an emoji instead of sending an acknowledgement. Only an explicit request to remember gets a short confirmation.
 
-When you ask Nod to save a note or a skill, the memory model can continue while that request is active. A slow reply does not stop at 45 seconds. **Stop** cancels preparation and prevents a late reply from saving anything. The model service still has its own request limits.
+When you ask Nod to save a note or a skill, the memory model has 15 seconds to prepare a note and 30 seconds to prepare a skill. If it doesn't answer in time, nothing is saved, Nod records it in its log and carries on with your request. **Stop** cancels preparation and prevents a late reply from saving anything.
 
 ## Skills
 

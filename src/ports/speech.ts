@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { SpeechVoice } from '../shared/speech.ts';
 
 export class SpeechProviderError extends Error {
@@ -6,6 +7,12 @@ export class SpeechProviderError extends Error {
 
 export interface SpeechSynthesisOptions {
   voice?: string;
+  speed?: number;
+}
+
+export interface SpeechTranscriptionOptions {
+  language?: string;
+  voiceLanguage?: boolean;
 }
 
 export interface GeneratedAudio {
@@ -34,6 +41,7 @@ export interface SpeechProvider {
     },
     signal?: AbortSignal,
     report?: (usage: ProviderUsageEvent) => void,
+    options?: SpeechTranscriptionOptions,
   ): Promise<string>;
 }
 import type { ProviderUsageEvent } from './provider-usage.ts';

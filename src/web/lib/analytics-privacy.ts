@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { preparedWorkId } from '../../shared/app-links.ts';
 
 export const analyticsHost = 'app.example';
@@ -11,6 +12,7 @@ const routes = new Set([
   '/prepared',
   '/usage',
   '/vault',
+  '/jarvis',
   '/artifacts',
   '/settings',
   '/browser',

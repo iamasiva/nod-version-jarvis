@@ -1,9 +1,11 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import {
   Blocks,
   CalendarClock,
   FileText,
   Gauge,
   MessageCircle,
+  Orbit,
   Send,
   Vault,
 } from '../components/icons';
@@ -16,6 +18,7 @@ export const sidebarItems = [
   { path: '/channels', label: 'Channels', key: '4', icon: Send },
   { path: '/usage', label: 'Usage', key: '5', icon: Gauge },
   { path: '/vault', label: 'Vault', key: '6', icon: Vault },
+  { path: '/jarvis', label: 'JARVIS', key: '8', icon: Orbit },
 ] as const;
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;

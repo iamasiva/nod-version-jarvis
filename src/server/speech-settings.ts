@@ -1,7 +1,12 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { SpeechService } from './speech.ts';
-import { SpeechProviderError, type LocalSpeechControls } from '../ports/speech.ts';
+import {
+  SpeechProviderError,
+  type GeneratedAudio,
+  type LocalSpeechControls,
+} from '../ports/speech.ts';
 import type { createPreferencesStore } from './preferences.ts';
 
 const previews: Record<string, string> = {
@@ -19,6 +24,14 @@ const previews: Record<string, string> = {
   ru: 'Здравствуйте, я nod. Так звучит мой голос. Чем я могу помочь?',
 };
 
+const jarvisCues = [
+  'Déjame revisar.',
+  'Un momento.',
+  'Ya lo miro.',
+  'Dame un segundo.',
+  'Necesito tu aprobación para continuar.',
+];
+
 export function registerSpeechSettings(
   app: FastifyInstance,
   options: {
@@ -31,6 +44,7 @@ export function registerSpeechSettings(
   const { speech, preferences } = options;
   let preview: AbortController | undefined;
   const preparations = new Set<AbortController>();
+  const cues = new Map<string, Promise<GeneratedAudio>>();
   async function current(reply: FastifyReply, force = false) {
     reply.header('Cache-Control', 'no-store');
     const controller = new AbortController();
@@ -59,6 +73,7 @@ export function registerSpeechSettings(
       speechVoice: saved.speechVoice,
       defaultVoice: speech.defaultVoice,
       speechReply: saved.speechReply,
+      speechSpeed: saved.speechSpeed,
       ...(voicesError ? { voicesError } : {}),
       ...(options.local
         ? { local: options.local.status(), localInput: options.local.transcriptionStatus() }
@@ -126,6 +141,31 @@ export function registerSpeechSettings(
       reply.raw.off('close', stop);
       if (preview === controller) preview = undefined;
     }
+  });
+  app.post('/api/speech/cue', async (request, reply) => {
+    const { cue } = z
+      .object({
+        cue: z
+          .number()
+          .int()
+          .min(0)
+          .max(jarvisCues.length - 1),
+      })
+      .strict()
+      .parse(request.body);
+    const saved = await preferences.get();
+    const voice = saved.speechVoice ?? speech.defaultVoice;
+    if (!voice || !speech.voices.some((item) => item.id === voice))
+      return reply.code(400).send({ error: 'Choose an available voice.' });
+    const key = `${voice}\n${saved.speechSpeed ?? 1}\n${cue}`;
+    let audio = cues.get(key);
+    if (!audio) {
+      audio = speech.synthesize(jarvisCues[cue], undefined, { voice });
+      cues.set(key, audio);
+      audio.catch(() => cues.delete(key));
+    }
+    const result = await audio;
+    return reply.header('Cache-Control', 'no-store').type(result.mimeType).send(result.bytes);
   });
   app.addHook('preClose', async () => {
     preview?.abort();

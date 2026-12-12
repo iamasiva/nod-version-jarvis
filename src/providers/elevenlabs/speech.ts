@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { SpeechProviderError, type SpeechProvider } from '../../ports/speech.ts';
@@ -233,13 +234,14 @@ export function createElevenLabsSpeechProvider(options: {
         return { bytes, mimeType: 'audio/mpeg', fileName: 'reply.mp3' };
       });
     },
-    async transcribe(audio, signal, report) {
+    async transcribe(audio, signal, report, settings) {
       const authorization = await key(signal);
       return measured('transcribe', signal, report, async () => {
         const body = new FormData();
         body.set('model_id', 'scribe_v2');
         body.set('tag_audio_events', 'false');
         body.set('diarize', 'false');
+        if (settings?.language) body.set('language_code', settings.language);
         body.set('timestamps_granularity', 'none');
         body.set(
           'file',

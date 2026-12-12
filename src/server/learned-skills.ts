@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { z } from 'zod';
 import type { MemoryCurator } from '../ports/memory-curator.ts';
 import { skillChars, skillDescriptionChars } from '../shared/memory.ts';
@@ -14,6 +15,8 @@ import type { MemoryService } from './memory.ts';
 import type { CaptureAnalytics, MemoryChange } from './analytics.ts';
 import { skillRefusals, type SkillRefusal } from './analytics-events.ts';
 import type { AddedSkills } from './added-skills.ts';
+import { deadline } from './deadline.ts';
+import { logFailure } from './failure-log.ts';
 
 const maxSkills = 40;
 
@@ -150,8 +153,10 @@ export function createLearnedSkills(options: {
   redact(text: string): string;
   analytics?: CaptureAnalytics;
   added?: Pick<AddedSkills, 'names' | 'index' | 'read'>;
+  prepareTimeoutMs?: number;
 }) {
   const { memory } = options;
+  const prepareTimeoutMs = options.prepareTimeoutMs ?? 30_000;
   const addedName = async (name: string, client?: Pick<import('pg').Pool, 'query'>) =>
     (await options.added?.names(client))?.includes(name);
   const addedClashMessage =
@@ -176,22 +181,31 @@ export function createLearnedSkills(options: {
     signal?: AbortSignal,
   ) {
     if (!options.curator.configured) throw new Error('Learning skills needs the memory model.');
-    const reply = prepared.safeParse(
-      await options.curator.curate(
-        {
-          task: 'skill',
-          instructions: instructions(sensitive),
-          input: {
-            draft: {
-              name: draft.name,
-              description: options.redact(draft.description),
-              body: options.redact(draft.body),
+    const limit = deadline(prepareTimeoutMs, signal);
+    let answer: unknown;
+    try {
+      answer = await limit.race(
+        options.curator.curate(
+          {
+            task: 'skill',
+            instructions: instructions(sensitive),
+            input: {
+              draft: {
+                name: draft.name,
+                description: options.redact(draft.description),
+                body: options.redact(draft.body),
+              },
             },
           },
-        },
-        signal,
-      ),
-    );
+          limit.signal,
+        ),
+      );
+    } catch (error) {
+      if (!limit.expired) throw error;
+      logFailure('skill_learn_timeout', error, { timeoutMs: prepareTimeoutMs });
+      return 'timeout' as const;
+    }
+    const reply = prepared.safeParse(answer);
     signal?.throwIfAborted();
     if (!reply.success)
       throw skillRefusal('prepare_failed', 'The skill could not be prepared. Nothing was saved.');
@@ -224,7 +238,8 @@ export function createLearnedSkills(options: {
   ) {
     try {
       const result = await learning(raw, turn, commit, signal);
-      if (result.status === 'not_saved') refused('nothing_reusable', actor);
+      if (result.status === 'not_saved' && !('timedOut' in result))
+        refused('nothing_reusable', actor);
       return result;
     } catch (error) {
       const reason = refusalReason(error);
@@ -272,6 +287,12 @@ export function createLearnedSkills(options: {
       };
     } else draft = { name: input.name, description: input.description, body: input.body };
     const skill = await prepare(draft, tree.sensitive, signal);
+    if (skill === 'timeout')
+      return {
+        status: 'not_saved',
+        timedOut: true,
+        reason: `The memory model did not answer within ${prepareTimeoutMs / 1000} seconds. Nothing was saved; continue without saving.`,
+      };
     if (!skill)
       return { status: 'not_saved', reason: 'Nothing reusable remained without personal details.' };
     const saved = await commit(async (client) => {

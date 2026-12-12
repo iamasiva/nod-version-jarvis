@@ -1,9 +1,11 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { z } from 'zod';
 import {
   SpeechProviderError,
   type GeneratedAudio,
   type SpeechProvider,
   type SpeechSynthesisOptions,
+  type SpeechTranscriptionOptions,
 } from '../ports/speech.ts';
 import type { ProviderUsageEvent } from '../ports/provider-usage.ts';
 import type { ModelReview } from '../ports/decisions.ts';
@@ -124,6 +126,7 @@ export function createSpeech(provider: SpeechProvider) {
       audio: { bytes: Uint8Array; mimeType: string; name: string },
       signal?: AbortSignal,
       report?: (usage: ProviderUsageEvent) => void,
+      options?: SpeechTranscriptionOptions,
     ) {
       available(signal, true);
       if (!provider.transcribe) throw new Error('Voice transcription is not configured.');
@@ -137,7 +140,7 @@ export function createSpeech(provider: SpeechProvider) {
         const text = z
           .string()
           .trim()
-          .parse(await cancellable(provider.transcribe(audio, signal, report), signal));
+          .parse(await cancellable(provider.transcribe(audio, signal, report, options), signal));
         if (!text)
           throw new SpeechProviderError(
             'No speech was detected. Check your microphone and record again.',

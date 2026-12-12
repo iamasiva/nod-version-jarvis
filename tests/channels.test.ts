@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -32,6 +33,8 @@ import {
 } from '../src/providers/elevenlabs/speech.ts';
 import { createLocalSpeechProvider } from '../src/providers/local-speech/index.ts';
 import { decodeLocalAudio } from '../src/providers/local-speech/audio.ts';
+import { createSpeechRouter } from '../src/server/speech-router.ts';
+import { waveFile } from '../src/web/hooks/use-voice-recorder.ts';
 import { encodeOggOpus } from '../src/providers/local-speech/ogg-opus.ts';
 import { phonemizeSpeech } from '../src/providers/local-speech/phonemizer.ts';
 import {
@@ -3631,6 +3634,8 @@ test('on-device speech starts only when enabled, isolates the worker environment
     process.on('message', (message) => {
       if (message.method === 'prepare') {
         process.send({ id: message.id, type: 'ready' });
+      } else if (message.method === 'transcribe' && message.mimeType === 'audio/wav') {
+        process.send({ id: message.id, type: 'text', text: 'language ' + (message.language ?? 'detected') });
       } else if (message.method === 'transcribe') {
         process.send({ id: message.id, type: 'failed', reason: message.mimeType.slice('audio/'.length) });
       } else if (message.text === 'Synthetic worker exit.') {
@@ -3700,6 +3705,34 @@ test('on-device speech starts only when enabled, isolates the worker environment
       },
     );
   }
+  const unused = {
+    id: 'unused',
+    configured: false,
+    synthesize: () => Promise.reject(new Error('Synthetic unused speech.')),
+  };
+  const routed = createSpeech(
+    createSpeechRouter({
+      openAISpeech: unused,
+      openRouterSpeech: unused,
+      openRouterTranscription: {
+        configured: false,
+        transcribe: () => Promise.reject(new Error('Synthetic unused speech.')),
+      },
+      elevenLabsSpeech: unused,
+      localSpeech: provider,
+      selectedVoice: async () => 'local:em_alex',
+    }),
+  );
+  const recording = {
+    bytes: Buffer.from('Synthetic recording'),
+    mimeType: 'audio/wav',
+    name: 'a.wav',
+  };
+  assert.equal(await routed.transcribe(recording), 'language detected');
+  assert.equal(
+    await routed.transcribe(recording, undefined, undefined, { voiceLanguage: true }),
+    'language es',
+  );
   await assert.rejects(
     provider.synthesize('Synthetic reply.', undefined, undefined, { voice: 'elevenlabs:sarah' }),
   );
@@ -3755,6 +3788,12 @@ test('on-device speech decodes a real WAV into bounded mono samples and refuses 
   assert.ok(Math.abs(decoded.length - 16000) < 4);
   const rms = Math.sqrt(decoded.reduce((sum, value) => sum + value * value, 0) / decoded.length);
   assert.ok(rms > 0.2 && rms < 0.3);
+  const captured = await decodeLocalAudio(
+    Buffer.from(await waveFile(decoded).arrayBuffer()),
+    'audio/wav',
+  );
+  assert.equal(captured.length, decoded.length);
+  assert.ok(captured.every((value, index) => Math.abs(value - decoded[index]) < 0.0001));
   const transported = Buffer.alloc(wav.length + 1);
   wav.copy(transported, 1);
   assert.deepEqual(await decodeLocalAudio(transported.subarray(1), 'audio/wav'), decoded);

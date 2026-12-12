@@ -1,4 +1,9 @@
-import type { LocalSpeechControls, SpeechProvider } from '../ports/speech.ts';
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
+import type {
+  LocalSpeechControls,
+  SpeechProvider,
+  SpeechTranscriptionOptions,
+} from '../ports/speech.ts';
 import type { ProviderUsageEvent } from '../ports/provider-usage.ts';
 
 export interface SpeechRouterInput {
@@ -10,6 +15,7 @@ export interface SpeechRouterInput {
       audio: { bytes: Uint8Array; mimeType: string; name: string },
       signal?: AbortSignal,
       report?: (usage: ProviderUsageEvent) => void,
+      options?: SpeechTranscriptionOptions,
     ): Promise<string>;
   };
   elevenLabsSpeech: SpeechProvider;
@@ -25,6 +31,12 @@ export function createSpeechRouter({
   localSpeech,
   selectedVoice,
 }: SpeechRouterInput): SpeechProvider {
+  const voices = () => [
+    ...(elevenLabsSpeech.configured ? (elevenLabsSpeech.voices ?? []) : []),
+    ...(openRouterSpeech.configured ? (openRouterSpeech.voices ?? []) : []),
+    ...(openAISpeech.configured ? (openAISpeech.voices ?? []) : []),
+    ...(localSpeech.configured ? (localSpeech.voices ?? []) : []),
+  ];
   return {
     ...openAISpeech,
     get defaultVoice() {
@@ -53,12 +65,7 @@ export function createSpeechRouter({
       );
     },
     get voices() {
-      return [
-        ...(elevenLabsSpeech.configured ? (elevenLabsSpeech.voices ?? []) : []),
-        ...(openRouterSpeech.configured ? (openRouterSpeech.voices ?? []) : []),
-        ...(openAISpeech.configured ? (openAISpeech.voices ?? []) : []),
-        ...(localSpeech.configured ? (localSpeech.voices ?? []) : []),
-      ];
+      return voices();
     },
     refreshVoices: (signal, force) => elevenLabsSpeech.refreshVoices!(signal, force),
     synthesize: (text, signal, report, options) => {
@@ -79,21 +86,26 @@ export function createSpeechRouter({
                     : localSpeech;
       return selected.synthesize(text, signal, report, options);
     },
-    transcribe: async (audio, signal, report) => {
+    async transcribe(audio, signal, report, options) {
       const voice = await selectedVoice();
       const local = voice?.startsWith('local:');
       signal?.throwIfAborted();
+      const spoken = options?.voiceLanguage
+        ? voices().find((choice) => choice.id === voice)?.language
+        : undefined;
+      const language = spoken ? new Intl.Locale(spoken).language : options?.language;
+      const settings = language ? { language } : undefined;
       return local
-        ? localSpeech.transcribe!(audio, signal, report)
+        ? localSpeech.transcribe!(audio, signal, report, settings)
         : voice?.startsWith('elevenlabs-direct:')
-          ? elevenLabsSpeech.transcribe!(audio, signal, report)
+          ? elevenLabsSpeech.transcribe!(audio, signal, report, settings)
           : openAISpeech.configured
-            ? openAISpeech.transcribe!(audio, signal, report)
+            ? openAISpeech.transcribe!(audio, signal, report, settings)
             : openRouterTranscription.configured
-              ? openRouterTranscription.transcribe(audio, signal, report)
+              ? openRouterTranscription.transcribe(audio, signal, report, settings)
               : elevenLabsSpeech.configured
-                ? elevenLabsSpeech.transcribe!(audio, signal, report)
-                : localSpeech.transcribe!(audio, signal, report);
+                ? elevenLabsSpeech.transcribe!(audio, signal, report, settings)
+                : localSpeech.transcribe!(audio, signal, report, settings);
     },
   };
 }

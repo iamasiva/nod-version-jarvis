@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import {
   Suspense,
   createContext,
@@ -404,7 +405,7 @@ function RemoveBotDialog({
   );
 }
 
-const sidebarFootPaths = new Set(['/apps', '/channels', '/artifacts']);
+const sidebarFootPaths = new Set(['/apps', '/channels', '/artifacts', '/jarvis']);
 
 export function BotNav({
   bots,

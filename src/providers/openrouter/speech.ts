@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { randomUUID } from 'node:crypto';
 import { SpeechProviderError, type SpeechProvider } from '../../ports/speech.ts';
 import type { ProviderUsageEvent } from '../../ports/provider-usage.ts';
@@ -94,7 +95,12 @@ export function createOpenRouterTranscriptionProvider(options: {
   fetch?: typeof fetch;
 }) {
   const request = options.fetch ?? nodFetch;
-  const transcribe: NonNullable<SpeechProvider['transcribe']> = async (audio, signal, report) => {
+  const transcribe: NonNullable<SpeechProvider['transcribe']> = async (
+    audio,
+    signal,
+    report,
+    settings,
+  ) => {
     signal?.throwIfAborted();
     const key = await options.apiKey();
     if (!key) throw new Error('Voice transcription is not configured.');
@@ -116,6 +122,7 @@ export function createOpenRouterTranscriptionProvider(options: {
       const body = new FormData();
       body.set('model', model);
       body.set('response_format', 'json');
+      if (settings?.language) body.set('language', settings.language);
       body.set(
         'file',
         new Blob([Uint8Array.from(audio.bytes)], { type: audio.mimeType }),

@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -3956,6 +3957,7 @@ test(
         hour_cycle text NOT NULL DEFAULT 'auto', quiet_hours_enabled boolean NOT NULL DEFAULT false,
         quiet_start text NOT NULL DEFAULT '22:00', quiet_end text NOT NULL DEFAULT '08:00',
         speech_voice text, speech_reply text NOT NULL DEFAULT 'auto',
+        speech_speed double precision NOT NULL DEFAULT 1,
         proactive_paused boolean NOT NULL DEFAULT false, local_files_enabled boolean NOT NULL DEFAULT false
       );
     `);

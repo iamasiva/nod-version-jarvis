@@ -1,3 +1,6 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
+export const jarvisSummaryLimit = 300;
+
 export interface SpeechVoice {
   id: string;
   name: string;

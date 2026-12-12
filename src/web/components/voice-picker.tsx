@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Progress } from '@base-ui/react/progress';
@@ -308,7 +309,7 @@ export function VoicePicker({
                         ? `Downloading · ${Math.round(progress)}%`
                         : local.state === 'failed' || preparationError
                           ? 'Download interrupted'
-                          : '180 MB download'}
+                          : '350 MB download'}
                 </small>
               </span>
               {local && (!downloading || preparing) && (

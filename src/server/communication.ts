@@ -1,7 +1,10 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { Pool } from 'pg';
 import { computerInternalArgs, isComputerAction } from './computer-use.ts';
 import { z } from 'zod';
 import type { ModelReview } from '../ports/decisions.ts';
+import { deadline } from './deadline.ts';
+import { logFailure } from './failure-log.ts';
 import type { ApprovalDescription, ApprovalPresentation } from './approvals.ts';
 import type { ChannelPresentation } from './channels.ts';
 import { redactSecretText, withoutSecretKeys } from './redaction.ts';
@@ -301,7 +304,9 @@ export function createCommunication(options: {
   ownerId: string;
   preferences?: () => Promise<string[]>;
   review: ModelReview;
+  confirmationTimeoutMs?: number;
 }) {
+  const confirmationTimeoutMs = options.confirmationTimeoutMs ?? 30_000;
   function privateLinks(value: unknown): unknown {
     if (typeof value === 'string') return publicText(value);
     if (Array.isArray(value)) return value.map(privateLinks);
@@ -537,24 +542,41 @@ export function createCommunication(options: {
     const permanentDeletion =
       proposal.action === 'GMAIL_DELETE_DRAFT' || proposal.action === 'GMAIL_DELETE_MESSAGE';
     if (!permanentDeletion) {
-      const drafted = await generate(
-        proposal.turn.threadId,
-        'confirmation',
-        {
-          action,
-          args,
-          ...(Object.keys(details).length ? { details } : {}),
-          ...(proposal.work ? { work: proposal.work } : {}),
-        },
-        signal,
-        undefined,
-        proposal.channel,
-        proposal.turn.turnId,
-      ).catch((error: unknown) => {
-        signal?.throwIfAborted();
-        if (proposal.details && 'scheduleDefinition' in proposal.details) throw error;
-        return undefined;
-      });
+      const limit = deadline(confirmationTimeoutMs, signal);
+      const drafted = await limit
+        .race(
+          generate(
+            proposal.turn.threadId,
+            'confirmation',
+            {
+              action,
+              args,
+              ...(Object.keys(details).length ? { details } : {}),
+              ...(proposal.work ? { work: proposal.work } : {}),
+            },
+            limit.signal,
+            undefined,
+            proposal.channel,
+            proposal.turn.turnId,
+          ),
+        )
+        .catch((error: unknown) => {
+          signal?.throwIfAborted();
+          if (limit.expired)
+            logFailure('confirmation_wording_timeout', error, {
+              timeoutMs: confirmationTimeoutMs,
+            });
+          if (proposal.details && 'scheduleDefinition' in proposal.details)
+            throw limit.expired
+              ? Object.assign(
+                  new Error(
+                    `Nod could not write the approval question: the model did not answer within ${confirmationTimeoutMs / 1000} seconds. This action did not run in this attempt.`,
+                  ),
+                  { notRun: true },
+                )
+              : error;
+          return undefined;
+        });
       if (drafted && 'action' in drafted && typeof drafted.action === 'string')
         return {
           question: drafted.text,

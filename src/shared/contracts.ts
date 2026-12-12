@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { Presentation } from './presentation';
 import type { TaskSuggestions } from './onboarding';
 import type { TrustBecause } from './trust';
@@ -411,6 +412,7 @@ export type SpeechReplyMode = 'auto' | 'voice' | 'always' | 'never';
 export interface Preferences {
   speechVoice?: string | null;
   speechReply?: SpeechReplyMode;
+  speechSpeed?: number;
   notificationRule: string;
   rules: string;
   timeZone: string | null;

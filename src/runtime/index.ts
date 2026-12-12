@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { FlightSearch } from '../ports/flights.ts';
 import { presentationInputSchema, type Presentation } from '../shared/presentation.ts';
 import { proactiveUpdateSchema, sourceReadSchema } from '../shared/proactivity.ts';
@@ -1615,7 +1616,8 @@ export function createAgentRuntime(dependencies: {
       const opening = agent.open({
         ...execution,
         ...(context.model ? { model: context.model } : {}),
-        ...(!context.modelChosen && (context.taskContext || coordinator)
+        ...((!context.modelChosen && (context.taskContext || coordinator)) ||
+        (context.speech?.jarvis && !context.taskContext)
           ? { lighterEffort: true }
           : {}),
         automatic: Boolean(context.automatic),

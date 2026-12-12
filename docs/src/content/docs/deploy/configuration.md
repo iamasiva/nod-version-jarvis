@@ -5,6 +5,8 @@ sidebar:
   order: 1
 ---
 
+<!-- Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod -->
+
 Configure a source install or self-hosted server through environment variables. This page lists supported settings, defaults, and precedence.
 
 ## How settings work
@@ -240,7 +242,7 @@ The self-hosting stack sets these names to `nod-workspace-<project>` and `nod-br
 
 ## Local speech
 
-In **Settings → Voice & audio**, choose **Free voices**, then **Set up → Download voices**, or enable local speech from chat. Nod downloads pinned Whisper and Kokoro models into its data directory and runs them in a separate process on the runtime host. Audio is processed in memory. The worker receives no provider keys or connected account credentials. Local voices speak English, Spanish, French, Hindi, Italian or Brazilian Portuguese. With **Assistant voice** on **Automatic**, Nod uses the current speech service and chooses a matching language-specific voice when available. It keeps the service's default when the language is unclear or unsupported. Downloading audio models alone doesn't change a saved voice choice; explicitly choosing **Free voices** selects local speech once the download finishes. If you connect to a remote Nod server, inference runs on that server.
+In **Settings → Voice & audio**, choose **Free voices**, then **Set up → Download voices**, or enable local speech from chat. Nod downloads pinned Whisper small and Kokoro models into its data directory and runs them in a separate process on the runtime host. Audio is processed in memory. The worker receives no provider keys or connected account credentials. Local voices speak English, Spanish, French, Hindi, Italian or Brazilian Portuguese. With **Assistant voice** on **Automatic**, Nod uses the current speech service and chooses a matching language-specific voice when available. It keeps the service's default when the language is unclear or unsupported. Downloading audio models alone doesn't change a saved voice choice; explicitly choosing **Free voices** selects local speech once the download finishes. If you connect to a remote Nod server, inference runs on that server.
 
 The default voice uses OpenRouter, then OpenAI, then ElevenLabs, then local speech, depending on which connection is available. Selecting a local voice explicitly uses local speech for both transcription and replies. Nod does not change providers automatically after a failed paid request.
 

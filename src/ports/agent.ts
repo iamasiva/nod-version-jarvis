@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { Presentation } from '../shared/presentation.ts';
 import type { AnswerChoices } from '../shared/answer-choices.ts';
 import type { ProviderUsageEvent } from './provider-usage.ts';
@@ -135,7 +136,7 @@ export interface RuntimeContext {
   mcpServers?: ConnectedMcpServer[];
   currentMessageId?: string;
   automatic?: boolean;
-  speech?: { mode: SpeechReplyMode; available: boolean };
+  speech?: { mode: SpeechReplyMode; available: boolean; jarvis?: boolean };
   firstConversationTurn?: boolean;
   replyTo?: {
     id: string;

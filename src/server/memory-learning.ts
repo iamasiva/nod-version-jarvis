@@ -1,4 +1,6 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { logFailure } from './failure-log.ts';
+import { deadline } from './deadline.ts';
 import type { Pool } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { z } from 'zod';
@@ -87,7 +89,9 @@ export function createMemoryLearning(options: {
   memory: MemoryService;
   curator: MemoryCurator;
   analytics?: CaptureAnalytics;
+  rememberTimeoutMs?: number;
 }) {
+  const rememberTimeoutMs = options.rememberTimeoutMs ?? 15_000;
   const report = (
     changes: ReturnType<typeof applyOps>['applied'],
     actor: 'agent' | 'background',
@@ -176,6 +180,29 @@ export function createMemoryLearning(options: {
     const input = rememberInput.parse(raw);
     if (!sourceMessageId) throw new Error('Only a message from the owner can save to memory.');
     if (!options.curator.configured) throw new Error('Saving to memory needs the memory model.');
+    const spoken = await options.pool.query(
+      'SELECT 1 FROM messages WHERE id=$1 AND owner_id=$2 AND jarvis',
+      [sourceMessageId, options.ownerId],
+    );
+    if (spoken.rowCount) {
+      void save(input, sourceMessageId, (write) => write(), undefined, chat).catch(
+        (error: unknown) => logFailure('memory_learn_background_failed', error),
+      );
+      return {
+        saving: true,
+        note: 'Memory is saving in the background. Answer now without waiting, and do not list what was saved.',
+      };
+    }
+    return save(input, sourceMessageId, commit, signal, chat);
+  }
+
+  async function save(
+    input: z.infer<typeof rememberInput>,
+    sourceMessageId: string,
+    commit: <T>(write: (client?: import('pg').PoolClient) => Promise<T>) => Promise<T>,
+    signal: AbortSignal | undefined,
+    chat: string | null,
+  ) {
     const tree = await options.memory.load();
     if (!tree.enabled) throw new Error('Memory is turned off.');
     const named = [...new Set(input.messages ?? [])].filter((id) => id !== sourceMessageId);
@@ -214,25 +241,39 @@ export function createMemoryLearning(options: {
       ...messages.filter((message) => message.id === sourceMessageId),
     ];
     const said = numbered(ordered);
+    const limit = deadline(rememberTimeoutMs, signal);
     const ask = async () =>
       answer.safeParse(
-        await options.curator.curate(
-          {
-            task: 'remember',
-            instructions: rememberInstructions(tree.sensitive),
-            input: {
-              today: new Date().toISOString().slice(0, 10),
-              memory: JSON.stringify(indexLayout(tree, { tentative: true })),
-              current: said.at(-1),
-              earlier: said.slice(0, -1),
+        await limit.race(
+          options.curator.curate(
+            {
+              task: 'remember',
+              instructions: rememberInstructions(tree.sensitive),
+              input: {
+                today: new Date().toISOString().slice(0, 10),
+                memory: JSON.stringify(indexLayout(tree, { tentative: true })),
+                current: said.at(-1),
+                earlier: said.slice(0, -1),
+              },
             },
-          },
-          signal,
+            limit.signal,
+          ),
         ),
       );
-    let reply = await ask();
-    signal?.throwIfAborted();
-    if (!reply.success) reply = await ask();
+    let reply: Awaited<ReturnType<typeof ask>>;
+    try {
+      reply = await ask();
+      signal?.throwIfAborted();
+      if (!reply.success) reply = await ask();
+    } catch (error) {
+      if (!limit.expired) throw error;
+      logFailure('memory_learn_timeout', error, { timeoutMs: rememberTimeoutMs });
+      return {
+        saved: [],
+        archived: [],
+        notSaved: `The memory model did not answer within ${rememberTimeoutMs / 1000} seconds. Nothing was saved; continue without saving.`,
+      };
+    }
     signal?.throwIfAborted();
     if (!reply.success)
       throw new Error('The memory model gave no usable answer. Nothing was saved.');

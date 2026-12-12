@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import {
   mapFrame,
   pictureAlt,
@@ -25,6 +26,7 @@ import { logFailure } from './failure-log.ts';
 import { cancelTurnOperations } from './turn-cancellation.ts';
 import { modelFailureAdvice, modelFailureReason } from '../shared/model-quota.ts';
 import { appPages } from '../shared/app-links.ts';
+import { jarvisSummaryLimit } from '../shared/speech.ts';
 import { errorCode } from '../shared/error-code.ts';
 import { loopbackHost } from '../shared/loopback.ts';
 import { pendingAnswerChoicesSql } from './answer-choices.ts';
@@ -54,6 +56,7 @@ import {
   type ArtifactService,
 } from './artifacts.ts';
 import { SpeechLanguageError, type SpeechService } from './speech.ts';
+import { spokenSentences } from './jarvis.ts';
 import type { GeneratedAudio } from '../ports/speech.ts';
 import type { PreviewImage } from '../ports/link-preview.ts';
 import type { Artifact, MessageReaction, SpeechReplyMode } from '../shared/contracts.ts';
@@ -259,6 +262,7 @@ interface SubmitUserMessageOptions {
   cardChoice?: boolean;
   approvalAnswer?: { approvalId: string; approved: boolean };
   audioCaption?: string;
+  jarvis?: boolean;
   prompt?: string;
   answer?: ChatConfirmationInput['answer'];
   prepareAttachments?: (client: PoolClient, threadId: string) => Promise<Artifact[]>;
@@ -653,6 +657,7 @@ export async function insertAssistantMessage(
   presentation?: Presentation,
   answerChoices?: AnswerChoices,
   analytics?: CaptureAnalytics,
+  audioCaption?: string,
 ) {
   const visual =
     presentation === undefined
@@ -693,7 +698,7 @@ export async function insertAssistantMessage(
     await assertReplyTarget(client, turn.threadId, replyToMessageId, false, botId);
   const id = randomUUID();
   await client.query(
-    'INSERT INTO messages(id,owner_id,role,text,thread_id,turn_id,attachments,stream_id,reply_to_message_id,presentation,answer_choices,bot_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+    'INSERT INTO messages(id,owner_id,role,text,thread_id,turn_id,attachments,stream_id,reply_to_message_id,presentation,answer_choices,bot_id,audio_caption) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
     [
       id,
       ownerId,
@@ -707,6 +712,7 @@ export async function insertAssistantMessage(
       visual ? JSON.stringify(visual) : null,
       choices ? JSON.stringify(choices) : null,
       botId,
+      audioCaption?.trim() || null,
     ],
   );
   if (analytics) {
@@ -977,7 +983,7 @@ export async function submitUserMessage(
     if (options.clientMessageId) {
       const previous = (
         await client.query(
-          'SELECT id,owner_id,role,text,display_text,audio_caption,thread_id,turn_id,bot_id,attachments,reply_to_message_id,reply_quote,question_answer,card_choice,approval_answer,(SELECT a.id FROM approvals a WHERE a.execution_turn_id=messages.turn_id AND a.owner_id=messages.owner_id LIMIT 1) AS approval_id FROM messages WHERE id=$1',
+          'SELECT id,owner_id,role,text,display_text,audio_caption,jarvis,thread_id,turn_id,bot_id,attachments,reply_to_message_id,reply_quote,question_answer,card_choice,approval_answer,(SELECT a.id FROM approvals a WHERE a.execution_turn_id=messages.turn_id AND a.owner_id=messages.owner_id LIMIT 1) AS approval_id FROM messages WHERE id=$1',
           [options.clientMessageId],
         )
       ).rows[0];
@@ -990,6 +996,7 @@ export async function submitUserMessage(
           previous.text !== text ||
           previous.display_text !== (options.displayText ?? null) ||
           previous.audio_caption !== (options.audioCaption ?? null) ||
+          previous.jarvis !== (options.jarvis === true) ||
           previous.reply_to_message_id !== (options.replyToMessageId ?? null) ||
           previous.reply_quote !== (options.replyQuote ?? null) ||
           JSON.stringify(previous.question_answer) !==
@@ -1150,7 +1157,7 @@ export async function submitUserMessage(
     }
     const prepared = (await options.prepareAttachments?.(client, thread.id)) ?? [];
     await client.query(
-      "INSERT INTO messages(id,owner_id,role,text,display_text,thread_id,turn_id,attachments,reply_to_message_id,reply_quote,audio_caption,question_answer,card_choice,bot_id) VALUES($1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+      "INSERT INTO messages(id,owner_id,role,text,display_text,thread_id,turn_id,attachments,reply_to_message_id,reply_quote,audio_caption,question_answer,card_choice,bot_id,jarvis) VALUES($1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
       [
         messageId,
         ownerId,
@@ -1165,6 +1172,7 @@ export async function submitUserMessage(
         options.questionAnswer ? JSON.stringify(options.questionAnswer) : null,
         options.cardChoice === true,
         botId,
+        options.jarvis === true,
       ],
     );
     if (live) await sendDrain(client, thread.id, startAfter ?? undefined);
@@ -2209,7 +2217,7 @@ async function loadMessage(messageId: string | null) {
   const message = messageId
     ? (
         await pool.query(
-          `SELECT s.attachments,s.audio_caption,r.audio_caption AS reply_audio_caption,r.id,r.role,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
+          `SELECT s.attachments,s.audio_caption,s.jarvis,r.audio_caption AS reply_audio_caption,r.id,r.role,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
            s.role='user' AND NOT EXISTS (
              SELECT 1 FROM messages earlier WHERE earlier.owner_id=s.owner_id AND earlier.thread_id=s.thread_id
                AND earlier.role='user' AND (earlier.created_at,earlier.id)<(s.created_at,s.id)
@@ -2240,6 +2248,7 @@ async function loadMessage(messageId: string | null) {
     voice: ((message?.attachments ?? []) as StoredAttachment[]).some((file) =>
       file.mimeType?.startsWith('audio/'),
     ),
+    jarvis: message?.jarvis === true,
     firstConversationTurn: message?.first_conversation_turn === true,
     inputAttachments: (message?.attachments ?? []) as StoredAttachment[],
     uploads: [
@@ -2865,6 +2874,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
           loaded.uploads.push(...loadedExtra.uploads);
           loaded.inputAttachments.push(...loadedExtra.inputAttachments);
           loaded.voice ||= loadedExtra.voice;
+          loaded.jarvis ||= loadedExtra.jarvis;
           loaded.replyTo ??= loadedExtra.replyTo;
           parts.push({ text: message.text, audioCaption: loadedExtra.audioCaption });
         }
@@ -2985,6 +2995,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       text = '',
       publish = true,
       source?: Artifact['source'],
+      caption?: string,
     ) => {
       const artifact = await current(async (client) => {
         const artifact = {
@@ -3002,6 +3013,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
             undefined,
             undefined,
             dependencies.analytics,
+            caption,
           );
         return artifact;
       });
@@ -3030,6 +3042,104 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       await current((client) => insertEvent(client, turnId, type, summary, event));
       working();
     };
+    const jarvisVoice =
+      loaded.jarvis && !turn.background && dependencies.speech.configured
+        ? new Map<string, { text: string; spoken: number; done: boolean }>()
+        : undefined;
+    let jarvisSpeaking = Promise.resolve();
+    let jarvisSpoke = false;
+    const jarvisReplies = new Map<string, string>();
+    const jarvisLoose = new Map<string, Array<{ id: string; artifact: Artifact; text: string }>>();
+    const voiceFailed = (error: unknown) => {
+      if (!signal.aborted) logFailure('jarvis_voice_failed', error, { threadId, turnId });
+    };
+    const joinVoice = async (
+      messageId: string,
+      clips: Array<{ artifact: Artifact; text: string }>,
+      loose: string[] = [],
+    ) => {
+      await current(async (client) => {
+        await client.query(
+          `UPDATE messages SET attachments=attachments||$3::jsonb,
+           audio_caption=concat_ws(E'\n',audio_caption,$4::text) WHERE id=$1 AND owner_id=$2`,
+          [
+            messageId,
+            ownerId,
+            JSON.stringify(clips.map((clip) => clip.artifact)),
+            clips.map((clip) => clip.text).join('\n'),
+          ],
+        );
+        if (loose.length)
+          await client.query('DELETE FROM messages WHERE id=ANY($1::uuid[]) AND owner_id=$2', [
+            loose,
+            ownerId,
+          ]);
+      });
+      refresh();
+    };
+    const speakJarvis = (key: string, text: string, final: boolean) => {
+      if (!jarvisVoice || signal.aborted) return;
+      const state = jarvisVoice.get(key) ?? { text: '', spoken: 0, done: false };
+      jarvisVoice.set(key, state);
+      if (state.done) return;
+      const { sentences, complete } = spokenSentences(text, final, jarvisSummaryLimit);
+      const chunks: string[] = [];
+      if (!state.spoken && sentences.length) {
+        chunks.push(complete ? sentences.join(' ') : sentences[0]);
+        state.spoken = complete ? sentences.length : 1;
+      }
+      if (state.spoken && complete && sentences.length > state.spoken) {
+        chunks.push(sentences.slice(state.spoken).join(' '));
+        state.spoken = sentences.length;
+      }
+      if (complete) state.done = true;
+      for (const chunk of chunks) {
+        jarvisSpoke = true;
+        jarvisSpeaking = jarvisSpeaking
+          .then(async () => {
+            if (signal.aborted) return;
+            const audio = await fenced(() => dependencies.speech.synthesize(chunk, signal))();
+            const reply = jarvisReplies.get(key);
+            const clip = await current(async (client) => {
+              const artifact = await artifacts.storeArtifact(
+                audio.bytes,
+                audio.fileName,
+                audio.mimeType,
+                threadId,
+                client,
+              );
+              const id = reply
+                ? reply
+                : await insertAssistantMessage(
+                    client,
+                    ref,
+                    '',
+                    [artifact],
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    dependencies.analytics,
+                    chunk,
+                  );
+              return { id, artifact, text: chunk };
+            });
+            if (reply) {
+              const loose = jarvisLoose.get(key) ?? [];
+              jarvisLoose.delete(key);
+              return joinVoice(
+                reply,
+                [...loose, clip],
+                loose.map((item) => item.id),
+              );
+            }
+            replyCommitted = true;
+            jarvisLoose.set(key, [...(jarvisLoose.get(key) ?? []), clip]);
+            refresh();
+          })
+          .catch(voiceFailed);
+      }
+    };
     const { reactToMessage, connections } = dependencies;
     const limit = await dependencies.spendingLimit?.();
     if (limit && turn.source !== 'user') {
@@ -3042,6 +3152,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
     const speech = {
       mode: (await dependencies.audioReplies?.()) ?? defaultPreferences.speechReply,
       available: Boolean(dependencies.speech.configured),
+      ...(loaded.jarvis ? { jarvis: true } : {}),
     };
     let scheduleCache: RuntimeContext['scheduleCache'];
     if (turn.source === 'schedule')
@@ -3099,8 +3210,27 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       emit,
       reply: async (text, streamId, replyToMessageId, presentation, handoff) => {
         const pending = shared.slice();
+        const voiced = streamId ?? `reply:${text}`;
+        const earlier = replies.length;
+        speakJarvis(voiced, text, true);
         await post(text, pending, streamId, replyToMessageId, presentation, handoff);
         shared.splice(0, pending.length);
+        const posted = replies.length > earlier ? replies.at(-1)!.id : undefined;
+        if (jarvisVoice && posted) {
+          jarvisReplies.set(voiced, posted);
+          jarvisSpeaking = jarvisSpeaking
+            .then(async () => {
+              const loose = jarvisLoose.get(voiced);
+              if (!loose?.length) return;
+              jarvisLoose.delete(voiced);
+              await joinVoice(
+                posted,
+                loose,
+                loose.map((clip) => clip.id),
+              );
+            })
+            .catch(voiceFailed);
+        }
       },
       validatePresentation: async (presentation) => {
         const visual = presentationSchema.parse(presentation);
@@ -3110,6 +3240,13 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
         });
       },
       delta: (text, streamId, done) => {
+        if (jarvisVoice && text && streamId) {
+          const state = jarvisVoice.get(streamId);
+          const streamed = (state?.text ?? '') + text;
+          if (state) state.text = streamed;
+          else jarvisVoice.set(streamId, { text: streamed, spoken: 0, done: false });
+          speakJarvis(streamId, streamed, false);
+        }
         if (!signal.aborted && !turn.background && turn.channel === 'web')
           delta({
             ownerId,
@@ -3314,9 +3451,21 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
               )
           : undefined,
       createAudio: async (text) => {
+        if (loaded.jarvis && text.trim().length > jarvisSummaryLimit)
+          throw new Error(
+            `This JARVIS summary has ${text.trim().length} characters. Write a complete spoken summary of at most ${jarvisSummaryLimit} characters and call create_audio again.`,
+          );
         explicitAudio = true;
         const audio = await fenced(() => dependencies.speech.synthesize(text, signal))();
-        return attach(audio.bytes, audio.fileName, audio.mimeType);
+        return attach(
+          audio.bytes,
+          audio.fileName,
+          audio.mimeType,
+          '',
+          true,
+          undefined,
+          loaded.jarvis ? text : undefined,
+        );
       },
       publish: async (path, name, target) => {
         const read = dependencies.readArtifact;
@@ -3403,6 +3552,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       );
     if (shared.length && (result.status === 'succeeded' || !result.message))
       await post('', shared.splice(0));
+    await jarvisSpeaking;
     const finalReply = result.spokenReply
       ? replies.findLast(({ source }) => source.trim() === result.spokenReply!.trim())
       : replies.at(-1);
@@ -3440,11 +3590,16 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       speechText &&
       speechText.length <= 4096 &&
       !explicitAudio &&
+      !jarvisSpoke &&
       dependencies.speech.configured
     ) {
       try {
         const mode = await dependencies.audioReplies?.();
-        if (mode === 'always' || (mode === 'voice' && voice)) {
+        if (
+          loaded.jarvis
+            ? speechText.length <= jarvisSummaryLimit
+            : mode === 'always' || (mode === 'voice' && voice)
+        ) {
           const audio = await fenced(() => dependencies.speech.synthesize(speechText, signal))();
           if (questionText) questionAudio = audio;
           else if (finalReply) {
@@ -3466,6 +3621,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
                 undefined,
                 undefined,
                 dependencies.analytics,
+                loaded.jarvis ? speechText : undefined,
               );
             });
             refresh();

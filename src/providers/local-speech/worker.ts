@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -144,7 +145,7 @@ async function prepare(id: number, transcription: boolean) {
   await rename(join(cacheDir, `${name}.download`), join(cacheDir, name));
 }
 
-async function generate(text: string, voice: LocalVoice) {
+async function generate(text: string, voice: LocalVoice, speed: number) {
   const language = voiceLanguages[voice];
   const phonemes = language === 'pt-br' ? phonemize(text) : await phonemizeSpeech(text, language);
   const { input_ids } = synthesizer!.tokenizer(phonemes, { truncation: false });
@@ -160,12 +161,12 @@ async function generate(text: string, voice: LocalVoice) {
   const { waveform } = await synthesizer!.model({
     input_ids,
     style: new Tensor('float32', styles.slice(offset, offset + 256), [1, 256]),
-    speed: new Tensor('float32', [1], [1]),
+    speed: new Tensor('float32', [speed], [1]),
   });
   return waveform.data as Float32Array;
 }
 
-async function synthesize(text: string, voice: LocalVoice) {
+async function synthesize(text: string, voice: LocalVoice, speed: number) {
   const chunks: Float32Array[] = [];
   let count = 0;
   let remaining = text;
@@ -177,7 +178,7 @@ async function synthesize(text: string, voice: LocalVoice) {
       if (/[\uD800-\uDBFF]/.test(remaining[end - 1])) end--;
     }
     const part = remaining.slice(0, end);
-    const chunk = await generate(part, voice);
+    const chunk = await generate(part, voice, speed);
     remaining = remaining.slice(end).trimStart();
     count += chunk.length;
     if (count > 24000 * 300) throw new Error('length');
@@ -193,7 +194,7 @@ async function synthesize(text: string, voice: LocalVoice) {
   return encodeOggOpus(samples, 24000);
 }
 
-async function detectLanguage(samples: Float32Array) {
+async function detectLanguage(samples: Float32Array, preferred?: string) {
   const model = transcriber!.model;
   const config = model.generation_config as unknown as {
     decoder_start_token_id: number;
@@ -213,6 +214,7 @@ async function detectLanguage(samples: Float32Array) {
     for (const value of logits) total += Math.exp(value - maximum);
     if (Math.exp(logits[noSpeech] - maximum) / total > 0.8) throw new Error('silence');
   }
+  if (preferred && Object.hasOwn(config.lang_to_id, `<|${preferred}|>`)) return preferred;
   let language = '';
   let score = -Infinity;
   for (const [token, id] of Object.entries(config.lang_to_id)) {
@@ -233,8 +235,10 @@ process.on('message', async (raw: unknown) => {
     method: string;
     text?: string;
     voice?: string;
+    speed?: number;
     bytes?: Uint8Array;
     mimeType?: string;
+    language?: string;
     transcription?: boolean;
   };
   if (!Number.isSafeInteger(message.id) || busy) return;
@@ -252,7 +256,10 @@ process.on('message', async (raw: unknown) => {
         typeof message.mimeType === 'string'
       ) {
         const samples = await decodeLocalAudio(message.bytes, message.mimeType);
-        const language = await detectLanguage(samples);
+        const language = await detectLanguage(
+          samples,
+          typeof message.language === 'string' ? message.language : undefined,
+        );
         const result = await transcriber!(samples, {
           chunk_length_s: 30,
           stride_length_s: 5,
@@ -272,7 +279,11 @@ process.on('message', async (raw: unknown) => {
         message.text.length <= 4096 &&
         Object.hasOwn(voiceLanguages, message.voice ?? '')
       ) {
-        const bytes = await synthesize(message.text, message.voice as LocalVoice);
+        const speed =
+          typeof message.speed === 'number' && message.speed >= 0.5 && message.speed <= 1.5
+            ? message.speed
+            : 1;
+        const bytes = await synthesize(message.text, message.voice as LocalVoice, speed);
         process.send!({ id: message.id, type: 'audio', bytes });
       } else throw new Error('format');
     }

@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { plainText } from './lib/markdown';
 import {
   lazy,
@@ -38,11 +39,12 @@ import { parseClayAvatar } from '../shared/clay-avatar';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountPreferences, AccountUpdate, SessionResponse } from '../shared/account';
 import type { useSession } from './hooks/use-session';
-import { isSettingsPage, settingsSections } from './lib/settings-sections';
+import { isSettingsListPage, isSettingsPage, settingsSections } from './lib/settings-sections';
 import { capturePageview } from './lib/analytics';
 
 const Usage = lazy(() => import('./pages/usage').then((m) => ({ default: m.Usage })));
 const Vault = lazy(() => import('./pages/vault').then((m) => ({ default: m.Vault })));
+const Jarvis = lazy(() => import('./pages/jarvis').then((m) => ({ default: m.Jarvis })));
 const Apps = lazy(() => import('./pages/apps').then((m) => ({ default: m.Apps })));
 const Channels = lazy(() => import('./pages/channels').then((m) => ({ default: m.Channels })));
 const Artifacts = lazy(() => import('./pages/artifacts').then((m) => ({ default: m.Artifacts })));
@@ -176,7 +178,7 @@ function Workspace({
   );
   const bots = state?.bots ?? [];
   const openBot = bots.find((bot) => bot.id === openBotId);
-  const inSettings = path.startsWith('/settings') || path === '/usage' || path === '/vault';
+  const inSettings = path.startsWith('/settings') || isSettingsListPage(path);
   const chatTone = openBot ? parseClayAvatar(openBot.avatar)?.color : undefined;
   useEffect(() => {
     const changed = () => void refresh();
@@ -403,6 +405,9 @@ function Workspace({
                     <Vault hidden={path !== '/vault'} />
                   </>
                 )}
+                {path === '/jarvis' && state && (
+                  <Jarvis state={state} streams={streams} connected={connected} refresh={refresh} />
+                )}
                 {path === '/apps' && (
                   <Apps key={ownerId} configuration={state?.configuration} onAsk={askInChat} />
                 )}
@@ -536,7 +541,7 @@ function AuthenticatedApp({
   useEffect(() => {
     if (settingsOpen) setSettingsMounted(true);
   }, [settingsOpen]);
-  const inSettingsArea = settingsOpen || path === '/usage' || path === '/vault';
+  const inSettingsArea = settingsOpen || isSettingsListPage(path);
   const settingsReturn = useRef<{ path: string; trigger: HTMLElement | null }>({
     path: inSettingsArea || path === '/memory' ? '/' : path,
     trigger: null,
@@ -571,12 +576,7 @@ function AuthenticatedApp({
     settingsSections.find((section) => section.label === tab)?.path ?? '/settings';
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
-    if (
-      !settingsPage(current) &&
-      current !== '/usage' &&
-      current !== '/vault' &&
-      current !== '/memory'
-    )
+    if (!settingsPage(current) && !isSettingsListPage(current) && current !== '/memory')
       settingsReturn.current = {
         path: current,
         trigger:

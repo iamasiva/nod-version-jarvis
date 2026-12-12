@@ -12,3 +12,13 @@ verified source archives under engine/licenses/speech.
 Agent Plugins 1.0.0 JSON Schemas
 Source: https://github.com/agentplugins/agent-plugins-spec
 Schemas in src/server/agent-plugins/ are distributed under Apache-2.0.
+
+Nod versión Jarvis
+This distribution is a modified, unofficial version of Nod and is not affiliated
+with or endorsed by n8n GmbH. Files changed from the original carry a notice at
+the top, and CHANGES.md lists the changes. Base commit:
+4369bb17aba67fd6e395598fdf33fd39b1d91f3b of https://github.com/n8n-io/nod.
+
+Space Grotesk and IBM Plex Mono
+The fonts in public/fonts are distributed under the SIL Open Font License 1.1.
+See public/fonts/SpaceGrotesk-OFL.txt and public/fonts/IBMPlexMono-OFL.txt.

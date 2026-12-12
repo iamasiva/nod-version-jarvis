@@ -1,15 +1,11 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { MouseEvent } from 'react';
 import { settingsSections } from './account-settings';
 import type { AccountControls } from './account-menu';
-import { Gauge, Vault } from './icons';
+import { settingsPages } from '../lib/settings-sections';
 
 const plain = (event: MouseEvent) =>
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0);
-
-const settingsPages = [
-  { path: '/usage', label: 'Usage', icon: Gauge },
-  { path: '/vault', label: 'Vault', icon: Vault },
-] as const;
 
 export function SettingsNav({
   path,

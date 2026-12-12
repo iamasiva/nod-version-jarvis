@@ -5,6 +5,8 @@ sidebar:
   order: 1
 ---
 
+<!-- Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod -->
+
 Chat is where you give Nod work, answer its questions and get the results.
 
 Nod keeps one ongoing conversation with you. The desktop app, the web app, Telegram and WhatsApp all add to that same conversation, so Nod remembers what you said in any of them.
@@ -44,7 +46,7 @@ Action confirmation cards show the action status after you answer. [Usage](/use/
 
 Press and hold the microphone beside the send button and allow microphone access. Release to finish recording, then select **Send**. You can also press Command+D on macOS or Ctrl+D elsewhere to start recording, then press it again to stop into preview. The shortcut does not send the message or replace an existing preview. To listen first, select **Preview**. You can discard the recording before sending. Recordings can be up to five minutes long. They stay in this window until you send them and are not restored after a reload.
 
-Recording works without setting up a voice provider. Nod reuses a connected transcription service when available. Otherwise, the first recording starts an automatic download of the local transcription model, about 80 MB, on the computer hosting Nod. You can record and preview while it prepares. Send waits until preparation finishes; **Cancel sending** keeps your recording and caption. If preparation fails, send again to retry. Discarding the recording or leaving chat cancels its preparation request. This does not download reply voices or change your chosen voice.
+Recording works without setting up a voice provider. Nod reuses a connected transcription service when available. Otherwise, the first recording starts an automatic download of the local transcription model, about 250 MB, on the computer hosting Nod. You can record and preview while it prepares. Send waits until preparation finishes; **Cancel sending** keeps your recording and caption. If preparation fails, send again to retry. Discarding the recording or leaving chat cancels its preparation request. This does not download reply voices or change your chosen voice.
 
 Right-click the microphone to choose an input. Before you grant browser access, the menu only offers **Allow microphone access**. Device choices appear after access is granted. With the microphone focused, press Shift+F10 or Alt+Down to open the same settings. Nod remembers your choice in this browser. If that microphone is disconnected, Nod uses your system default.
 
@@ -68,7 +70,7 @@ A direct ElevenLabs connection brings in voices saved in your account. Give the 
 
 ElevenLabs and OpenAI voices are multilingual: they speak the language of the reply. Kokoro voices have a specific language, shown beside their name. Through OpenRouter, Kokoro offers English, Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese and Mandarin Chinese. Choose a specific voice to keep it across replies, or **Automatic** to follow the conversation language. Changing a voice doesn't change the language Nod writes in.
 
-Under **Free voices**, select **Download** for a one-time download of about 180 MB, with no account needed. The chooser shows download progress, then preparation. Voices become selectable only when preparation completes. You can cancel your download or retry a failed attempt; your current voice stays selected. Local replies offer English, Spanish, French, Hindi, Italian and Brazilian Portuguese voices. Downloads need an internet connection; downloaded voices run on the computer hosting nod. Choose a local assistant voice to keep both transcription and replies local, including when you have an API connection. Local speech can take longer on slower computers. A ChatGPT or Claude subscription alone does not include those providers' speech APIs.
+Under **Free voices**, select **Download** for a one-time download of about 350 MB, with no account needed. The chooser shows download progress, then preparation. Voices become selectable only when preparation completes. You can cancel your download or retry a failed attempt; your current voice stays selected. Local replies offer English, Spanish, French, Hindi, Italian and Brazilian Portuguese voices. Downloads need an internet connection; downloaded voices run on the computer hosting nod. Choose a local assistant voice to keep both transcription and replies local, including when you have an API connection. Local speech can take longer on slower computers. A ChatGPT or Claude subscription alone does not include those providers' speech APIs.
 
 ## See visual answers
 
@@ -95,6 +97,45 @@ Diagrams show each step with its details and label the connections between steps
 Numbers show in a comparison, with a bar for each value scaled within its row. A request about numbers stays focused on its data and any gaps. Ask for a forecast or an explanation of the numbers when you need further analysis.
 
 Telegram and WhatsApp receive the answer and visual details as text, with source links, even when the card has no accompanying message. Locations keep their marked map links. Routes keep their dates and travel times. Flights keep their separate journey details and booking references. Telegram and the WhatsApp QR connection also receive image attachments up to 50 MB each. The WhatsApp Cloud API receives PNG and JPEG images up to 5 MB each. If a file cannot be delivered in the channel, the answer points you back to nod to open it. Interactive visuals stay in nod's chat.
+
+## Talk with JARVIS
+
+JARVIS is a hands-free way to talk to the same Nod: the same chat, memory, apps, rules and approvals. Open it from **JARVIS**, the last item in the main sidebar. Its screen is in Spanish.
+
+### Speak
+
+Select **Abrir micrófono** to open the microphone. By default JARVIS uses Chrome's speech recognition in Colombian Spanish, so your sentence appears on screen while you talk. Chrome sends that audio to Google to transcribe it. To keep everything on your computer, choose **On this computer** under **JARVIS listening** in **Settings → Voice & audio**; JARVIS then uses the local Whisper model, forced to the language of your selected voice. It also falls back to Whisper when the browser has no speech recognition.
+
+When you stop talking, a ring fills around the orb. After 3 seconds of silence JARVIS sends what you said; choose 2 to 10 seconds under **JARVIS sends after** in **Settings → Voice & audio**. If the sentence sounds unfinished, such as one ending in "este video" or "voy a…", it waits 4 seconds more. Speaking again, typing in the text box or pasting cancels the send. Say "espera" or "un momento" to keep JARVIS listening without sending until you say "envíalo"; those words aren't included in the message. **Enviar ya** sends right away. If you close the microphone while you're talking, JARVIS still sends what it already heard.
+
+Nod keeps the last 10 JARVIS recordings with their transcripts in the `jarvis-samples` folder of its data directory so you can compare them; older ones are deleted.
+
+### Write and attach
+
+The text box under **Programadas** takes text and files. Drop files on the box or on the orb, or select the paperclip. Files use the same attachments as chat and show as chips you can remove before sending. As soon as the box has text or a file, JARVIS switches to dictation, shown as **DICTADO**: silence no longer sends, each sentence you say is added to the end of the box, and the microphone stays open while you type without taking keystrokes as speech. Send everything with Enter, the send button or by saying "envíalo". Shift+Enter adds a line break.
+
+### What JARVIS shows
+
+The orb in the middle shows what Nod is doing:
+
+| The orb shows  | It means                                                        |
+| -------------- | --------------------------------------------------------------- |
+| **En espera**  | Gray and slow. The microphone is closed.                        |
+| **Escuchando** | Blue and calm. It reacts to your voice.                         |
+| **Pensando**   | Amber, with fast-turning rings. Nod is working on your request. |
+| **Hablando**   | Bright and pulsing with the voice.                              |
+
+Nod always answers messages sent from JARVIS in Spanish. It opens every reply with a short spoken summary of at most 300 characters, and JARVIS starts reading it in your selected voice as soon as its first sentence is ready. The spoken words appear under the orb as the voice says them. In chat, each JARVIS reply is one message, like a voice note with its transcript: the audio on top and the full reply under it. The full reply appears in chat and in the **Conversación** panel, under **SOLICITUD** with what you said or sent and **JARVIS** with the answer. If Nod takes more than 3 seconds to start answering, JARVIS says a short phrase such as "Déjame revisar". Change how fast the voice speaks under **Voice speed** in **Settings → Voice & audio**; it applies to free local voices and OpenAI voices.
+
+When you ask JARVIS to remember something, Nod saves it in the background so the spoken answer doesn't wait. If the memory model doesn't answer within 15 seconds, Nod saves nothing, notes it in its log and keeps going.
+
+What you say while Nod is working joins the request in progress, using the same mechanism as messages you send in chat during a task, and JARVIS shows "+ agregado a la tarea" under your sentence.
+
+While JARVIS speaks, the microphone pauses. Select **Callar** or the orb to stop the voice. This stops only the audio, not Nod's work. When the voice ends or you stop it, JARVIS listens again if the microphone is open.
+
+Around the orb, JARVIS shows only information Nod already has: the date and time, work in progress, what's waiting for you, upcoming schedules, connected apps, today's spending and the conversation. Every panel stays on screen and says so briefly when it has nothing to show, such as "Sin tareas en curso". Select an item waiting for you to answer it in chat. A light travels along the line from a panel to the orb while something is in progress or waiting for you. When something new needs your approval, JARVIS says so aloud. A strip under the controls shows the connected model, your voice, which transcription JARVIS uses and how long Nod took to start answering your last message. The orb uses WebGL and pauses while the tab is hidden.
+
+JARVIS never scrolls. In a wide window it shows three columns. In a smaller window the whole board scales down to keep them. When the text would get too small to read, JARVIS hides the panels and keeps the orb, its state, your sentence, the spoken reply, the microphone and a compact text box; a small notice above the orb says when something is waiting for your approval and opens chat.
 
 ## Listen to audio
 

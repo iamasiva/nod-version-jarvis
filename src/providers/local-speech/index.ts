@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { fork, type ChildProcess, type ForkOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
@@ -19,8 +20,8 @@ interface LocalSpeechStatus {
 
 type Request =
   | { method: 'prepare'; transcription: boolean }
-  | { method: 'synthesize'; text: string; voice: string }
-  | { method: 'transcribe'; bytes: Uint8Array; mimeType: string };
+  | { method: 'synthesize'; text: string; voice: string; speed?: number }
+  | { method: 'transcribe'; bytes: Uint8Array; mimeType: string; language?: string };
 
 type Reply =
   { type: 'ready' } | { type: 'audio'; bytes: Uint8Array } | { type: 'text'; text: string };
@@ -272,7 +273,7 @@ export function createLocalSpeechProvider(options: {
       provider: 'local',
       category: 'agent',
       operation,
-      model: operation === 'synthesize' ? 'kokoro-82m' : 'whisper-base',
+      model: operation === 'synthesize' ? 'kokoro-82m' : 'whisper-small',
       status: 'failed',
       durationMs: 0,
       costUsd: 0,
@@ -399,14 +400,19 @@ export function createLocalSpeechProvider(options: {
         throw new SpeechProviderError('The speech text is too long.');
       return measured('synthesize', report, signal, async () => {
         const reply = await call(
-          { method: 'synthesize', text, voice: voice.split(':')[1] },
+          {
+            method: 'synthesize',
+            text,
+            voice: voice.split(':')[1],
+            ...(synthesis?.speed ? { speed: synthesis.speed } : {}),
+          },
           signal,
         );
         if (reply.type !== 'audio') throw new SpeechProviderError('Local speech failed.');
         return { bytes: Buffer.from(reply.bytes), mimeType: 'audio/ogg', fileName: 'reply.ogg' };
       });
     },
-    async transcribe(audio, signal, report) {
+    async transcribe(audio, signal, report, settings) {
       signal?.throwIfAborted();
       if (inputStatus.state !== 'ready')
         throw new SpeechProviderError('Enable local speech first.');
@@ -414,7 +420,12 @@ export function createLocalSpeechProvider(options: {
         throw new SpeechProviderError('The recording is too large.');
       return measured('transcribe', report, signal, async () => {
         const reply = await call(
-          { method: 'transcribe', bytes: audio.bytes, mimeType: audio.mimeType },
+          {
+            method: 'transcribe',
+            bytes: audio.bytes,
+            mimeType: audio.mimeType,
+            ...(settings?.language ? { language: settings.language } : {}),
+          },
           signal,
         );
         if (reply.type !== 'text') throw new SpeechProviderError('Local transcription failed.');

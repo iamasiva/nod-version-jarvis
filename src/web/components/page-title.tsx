@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { sidebarItems } from '../lib/navigation';
 
 const subtitles: Record<string, string> = {
@@ -5,7 +6,9 @@ const subtitles: Record<string, string> = {
 };
 
 export function PageHeader({ path }: { path: string }) {
-  const item = sidebarItems.find((entry) => entry.path === path && entry.path !== '/');
+  const item = sidebarItems.find(
+    (entry) => entry.path === path && entry.path !== '/' && entry.path !== '/jarvis',
+  );
   if (!item) return null;
   return (
     <header className="chat-header page-header">

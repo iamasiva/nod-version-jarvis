@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { JSX, SVGProps } from 'react';
 import {
   CreditCard as LucideCreditCard,
@@ -15,8 +16,10 @@ import {
   Merge as LucideMerge,
   ListOrdered as LucideListOrdered,
   MapPin as LucideMapPin,
+  MicOff as LucideMicOff,
   Monitor as LucideMonitor,
   Moon as LucideMoon,
+  Orbit as LucideOrbit,
   Pause as LucidePause,
   Plane as LucidePlane,
   Presentation as LucidePresentation,
@@ -26,6 +29,7 @@ import {
   Shuffle as LucideShuffle,
   Users as LucideUsers,
   Utensils as LucideUtensils,
+  VolumeX as LucideVolumeX,
   Webhook as LucideWebhook,
   type LucideIcon,
 } from 'lucide-react';
@@ -138,6 +142,7 @@ export const MessageCircle = n8n('chat-bubble');
 export const MessageSquare = n8n('chat-bubble');
 export const MessageSquareText = n8n('chat-bubble');
 export const Mic = n8n('microphone');
+export const MicOff = lucide(LucideMicOff);
 export const Minimize2 = n8n('arrows-in');
 export const Minus = n8n('minus');
 export const MousePointer2 = n8n('mouse-pointer');
@@ -204,4 +209,6 @@ export const Scan = lucide(LucideScan);
 export const Shuffle = lucide(LucideShuffle);
 export const Users = lucide(LucideUsers);
 export const Utensils = lucide(LucideUtensils);
+export const Orbit = lucide(LucideOrbit);
+export const VolumeX = lucide(LucideVolumeX);
 export const Webhook = lucide(LucideWebhook);

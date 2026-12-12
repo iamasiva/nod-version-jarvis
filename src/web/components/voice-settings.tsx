@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { AccountPreferences } from '../../shared/account';
 import type { SpeechVoice } from '../../shared/speech';
@@ -7,6 +8,16 @@ import { useVoiceRecorder } from '../hooks/use-voice-recorder';
 import { api, apiResponse, errorMessage, responseError } from '../lib/api';
 import { desktopSettingsAvailable } from '../lib/desktop';
 import { savePreferences } from '../lib/preferences';
+import {
+  jarvisEngine,
+  jarvisEngineChange,
+  jarvisSendDelay,
+  jarvisSendDelayChange,
+  saveJarvisEngine,
+  saveJarvisSendDelay,
+} from '../lib/jarvis-settings';
+import { sendDelaySeconds } from '../lib/jarvis-turn';
+import { browserRecognition, type JarvisEngine } from '../hooks/use-jarvis-listener';
 import { SearchPicker } from './search-picker';
 import { useSettingsDraft } from './settings-drafts';
 import { VoiceConnections } from './voice-connections';
@@ -25,6 +36,7 @@ import {
   DialogContent,
   DialogTitle,
   Notice,
+  Select,
   Toggle,
   ToggleGroup,
 } from './ui';
@@ -37,6 +49,7 @@ interface SpeechSettings {
   speechVoice: string | null;
   defaultVoice?: string;
   speechReply: 'auto' | 'voice' | 'always' | 'never';
+  speechSpeed?: number;
   local?: LocalVoiceStatus;
   localInput?: LocalVoiceStatus;
 }
@@ -56,6 +69,11 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
   const [permissionHelp, setPermissionHelp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pendingReply, setPendingReply] = useState<SpeechSettings['speechReply'] | null>(null);
+  const [pendingSpeed, setPendingSpeed] = useState<number | null>(null);
+  const [engine, setEngine] = useState<JarvisEngine>(jarvisEngine);
+  useEffect(() => jarvisEngineChange(setEngine), []);
+  const [sendDelay, setSendDelay] = useState(jarvisSendDelay);
+  useEffect(() => jarvisSendDelayChange(setSendDelay), []);
   const [previewing, setPreviewing] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -219,6 +237,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
     setSaving(true);
     setError('');
     if (change.speechReply) setPendingReply(change.speechReply);
+    if (change.speechSpeed) setPendingSpeed(change.speechSpeed);
     stop();
     try {
       const saved = await savePreferences(change, controller.signal);
@@ -229,6 +248,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
             ...current,
             speechVoice: saved.speechVoice ?? null,
             speechReply: saved.speechReply ?? 'auto',
+            speechSpeed: saved.speechSpeed ?? 1,
           },
       );
       void refresh();
@@ -242,6 +262,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
         if (mounted.current) {
           setSaving(false);
           setPendingReply(null);
+          setPendingSpeed(null);
         }
       }
     }
@@ -469,6 +490,54 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
                 </Toggle>
               ))}
             </ToggleGroup>
+          </div>
+          <div className="account-preference-row voice-spoken-row">
+            <span id={`${id}-speed`}>Voice speed</span>
+            <ToggleGroup
+              className="voice-reply-options"
+              aria-labelledby={`${id}-speed`}
+              value={[String(pendingSpeed ?? data.speechSpeed ?? 1)]}
+              disabled={saving}
+              onValueChange={([value]) => {
+                const speed = Number(value);
+                if (value && speed !== (data.speechSpeed ?? 1)) void save({ speechSpeed: speed });
+              }}
+            >
+              {['0.8', '0.9', '1', '1.1', '1.2'].map((value) => (
+                <Toggle key={value} value={value}>
+                  {`${value === '1' ? '1.0' : value}×`}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </div>
+          <div className="account-preference-row voice-spoken-row">
+            <span id={`${id}-jarvis`}>JARVIS listening</span>
+            <ToggleGroup
+              className="voice-reply-options"
+              aria-labelledby={`${id}-jarvis`}
+              value={[engine]}
+              onValueChange={([value]) => {
+                if (value === 'browser' || value === 'local') saveJarvisEngine(value);
+              }}
+            >
+              <Toggle value="browser" disabled={!browserRecognition()}>
+                Browser
+              </Toggle>
+              <Toggle value="local">On this computer</Toggle>
+            </ToggleGroup>
+          </div>
+          <div className="account-preference-row voice-spoken-row">
+            <span id={`${id}-pause`}>JARVIS sends after</span>
+            <Select
+              className="input"
+              aria-labelledby={`${id}-pause`}
+              options={sendDelaySeconds.map((seconds) => ({
+                value: String(seconds),
+                label: `${seconds} seconds of silence`,
+              }))}
+              value={String(sendDelay / 1000)}
+              onValueChange={(seconds) => saveJarvisSendDelay(Number(seconds))}
+            />
           </div>
         </>
       ) : (

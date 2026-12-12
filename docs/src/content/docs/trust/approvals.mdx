@@ -5,6 +5,8 @@ sidebar:
   order: 5
 ---
 
+{/* Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod */}
+
 Before Nod runs an action in a connected app, or a step in its browser that could send, submit or change something, the Nod server asks one checker whether you asked for it. For work you request, reads and drafts run by default unless your instructions forbid the action or require confirmation first. Anything else runs only when your words or [your rules](#your-rules) ask for it. Otherwise Nod asks you.
 
 ## Your request covers its steps
@@ -45,7 +47,7 @@ By default, the checker uses your selected model at its lowest reasoning setting
 
 Reading your reply to a confirmation can use a decision model instead. See [Decision checks](/connect/models/#decision-checks).
 
-Reviews that support **Stop** use the model connection's request limits and can continue past 45 seconds. This includes app actions, schedule changes, and their confirmation wording. Reviews without cancellation support keep the 45-second limit. Reading your confirmation reply is a separate check. An action still needs a valid review or your approval before it can run.
+The check on an app action or a schedule change has 15 seconds to answer, and writing the confirmation question has 30 seconds. A check that runs out of time never approves anything: the action doesn't run and Nod asks you, with a plain question if the model couldn't write one. A schedule change whose question couldn't be written doesn't run and isn't asked. Reviews without cancellation support keep the 45-second limit. Reading your confirmation reply is a separate check. An action still needs a valid review or your approval before it can run.
 
 | It sees                                                                                                                          | It never sees                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -91,7 +93,7 @@ flowchart TD
   check -- no --> ask[Ask you]:::accent
 ```
 
-If the checker can't answer, Nod requires confirmation. In a scheduled run or background work, nobody is waiting to answer, so the action doesn't run and Nod doesn't ask you; the work gets the reason and can try again. When the checker does answer but your words don't clearly cover the action, Nod still asks you. For most approvals, your selected model writes the question using the saved action and arguments. When an argument is only an ID that one of Nod's own app actions in this chat returned in the last week, such as a draft it saved, the question writer also gets what Nod recorded for that action, such as its recipients and subject, so the question can say what the ID is. Nod keeps only the IDs from those results, not their content. For the permission check, Nod sends the complete request and never cuts it to fit a model limit. A request that exceeds the decision service's limit fails the check. A failed check does not switch to another model or service.
+If the checker can't answer, or doesn't answer in time, Nod requires confirmation. In a scheduled run or background work, nobody is waiting to answer, so the action doesn't run and Nod doesn't ask you; the work gets the reason and can try again. When the checker does answer but your words don't clearly cover the action, Nod still asks you. For most approvals, your selected model writes the question using the saved action and arguments. When an argument is only an ID that one of Nod's own app actions in this chat returned in the last week, such as a draft it saved, the question writer also gets what Nod recorded for that action, such as its recipients and subject, so the question can say what the ID is. Nod keeps only the IDs from those results, not their content. For the permission check, Nod sends the complete request and never cuts it to fit a model limit. A request that exceeds the decision service's limit fails the check. A failed check does not switch to another model or service.
 
 If deleting a Gmail draft needs your approval, Nod first reads that draft under your read rules and shows its subject or recipient, when available, and the task in the confirmation. If the draft cannot be identified, Nod does not ask you to approve an unidentified deletion. It checks read permission and the draft again before deleting it; if the draft's message changed, the old confirmation does not delete it. Gmail has no conditional draft delete, so an edit in the narrow interval between that final read and the delete call may still be deleted. Creating a draft during a task does not itself authorize deleting it.
 

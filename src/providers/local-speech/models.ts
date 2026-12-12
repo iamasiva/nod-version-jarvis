@@ -1,18 +1,19 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 export const localSpeechModels = [
   {
     name: 'whisper',
-    repository: 'onnx-community/whisper-base',
-    revision: '1846881b6b3a3024392c1eea3ad983695bc23925',
+    repository: 'onnx-community/whisper-small',
+    revision: '36050c46d777d46dc4b5f43f6d90574fc38f8732',
     files: [
       {
         path: 'config.json',
-        size: 2243,
-        sha256: 'f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b',
+        size: 2227,
+        sha256: '457854d452f17661e197d74aee12b8e74fb75ba30ebfaa7426d0d61ea1e08a18',
       },
       {
         path: 'generation_config.json',
-        size: 3832,
-        sha256: '61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0',
+        size: 3893,
+        sha256: 'f538b28220c6a6d6f1af1458d4141cacb4ef4963df3de98a19490440c412ddf0',
       },
       {
         path: 'preprocessor_config.json',
@@ -26,8 +27,8 @@ export const localSpeechModels = [
       },
       {
         path: 'tokenizer_config.json',
-        size: 282682,
-        sha256: '2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573',
+        size: 282683,
+        sha256: '2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce',
       },
       {
         path: 'special_tokens_map.json',
@@ -46,13 +47,13 @@ export const localSpeechModels = [
       },
       {
         path: 'onnx/encoder_model_quantized.onnx',
-        size: 23201314,
-        sha256: '5862993336bf33acd23736071aae2b32261d3b1b2f37780194460d4ef974dd46',
+        size: 92326160,
+        sha256: 'a43a83f3c5361cd591cfa7c36f14b43cf7cb22f47a415cc14a8d557be800fa92',
       },
       {
         path: 'onnx/decoder_model_merged_quantized.onnx',
-        size: 53693315,
-        sha256: 'fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b',
+        size: 156750845,
+        sha256: 'ec07c3cbb64172c39791e26ee870a65ac22b458c36722bfe2776b3dbf741e0c9',
       },
     ],
   },

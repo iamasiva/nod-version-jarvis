@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { presentationSchema, presentationText } from '../shared/presentation.ts';
 import {
   answerChoicesSchema,
@@ -1077,6 +1078,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
         cardChoice: input.cardChoice,
         approvalAnswer: input.approvalAnswer,
         stopSignal: arrival,
+        ...(input.jarvis && !input.botId ? { jarvis: true } : {}),
       },
     );
     return {

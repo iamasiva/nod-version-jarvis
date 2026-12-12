@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 const areas = [
   'application',
   'onboarding',
@@ -50,6 +51,7 @@ const fields: Record<string, Record<string, readonly unknown[] | number>> = {
       '/tasks',
       '/usage',
       '/vault',
+      '/jarvis',
       '/artifacts',
       '/settings',
       '/browser',

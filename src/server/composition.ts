@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { homedir } from 'node:os';
 import { transaction, afterCommit } from './transaction.ts';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
@@ -118,6 +119,7 @@ import {
 } from '../providers/openrouter/speech.ts';
 import { createPreferencesStore, isQuietTime } from './preferences.ts';
 import { registerSpeechSettings } from './speech-settings.ts';
+import { registerJarvis } from './jarvis.ts';
 import { createImageAnalysis } from './images.ts';
 import type { ModelBackend } from '../ports/models.ts';
 import { createModelService, endpointAddress, modelKeyCredential } from './models.ts';
@@ -1168,11 +1170,16 @@ async function initializeApplication(
       return speechProvider.defaultVoice;
     },
     async synthesize(text, signal, report, options) {
+      const saved = await speechPreferences.get();
       const voice =
         options?.voice ??
-        (await speechPreferences.get()).speechVoice ??
+        saved.speechVoice ??
         (await automaticSpeechVoice(speechProvider, text, review, signal));
-      return speechProvider.synthesize(text, signal, report, voice ? { voice } : undefined);
+      const speed = options?.speed ?? saved.speechSpeed;
+      return speechProvider.synthesize(text, signal, report, {
+        ...(voice ? { voice } : {}),
+        ...(speed !== 1 ? { speed } : {}),
+      });
     },
   });
   const memoryStore = createPostgresObjectStore({ database: pool, ownerId });
@@ -3347,6 +3354,7 @@ async function initializeApplication(
     local: adapters.localSpeech,
     inputFormat: adapters.speechInputFormat,
   });
+  registerJarvis(app, { speech, directory: join(dataRoot, 'jarvis-samples') });
   registerLinkOpened(app);
   vault.registerRoutes(app);
   payments.registerRoutes(app);

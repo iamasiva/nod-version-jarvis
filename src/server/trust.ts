@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { logFailure } from './failure-log.ts';
 import type { Pool } from 'pg';
 import type { DecisionModel, DecisionQuestion, ModelReview } from '../ports/decisions.ts';
@@ -23,6 +24,7 @@ import {
 } from './owner-instructions.ts';
 
 import { createTrustReview } from './trust-review.ts';
+import { deadline } from './deadline.ts';
 
 export type TrustReason = 'background' | 'schedule' | 'unrequested' | 'rule';
 
@@ -50,8 +52,10 @@ export function createTrust(options: {
   ownerId: string;
   review: ModelReview;
   decisions?: DecisionModel;
+  checkTimeoutMs?: number;
 }) {
   const { pool, ownerId } = options;
+  const checkTimeoutMs = options.checkTimeoutMs ?? 15_000;
   const review = createTrustReview(options);
 
   async function check(
@@ -216,15 +220,18 @@ export function createTrust(options: {
       ...(rules || 'currentRules' in args ? [rulesInstructions] : []),
     ].join('\n');
     let failed = false;
+    const limit = deadline(checkTimeoutMs, signal);
     const answer = replacementNeedsApproval
       ? { run: false }
-      : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
-          (error: unknown) => {
+      : await limit
+          .race(review(instructions, input, limit.signal, undefined, trustResponseSchema(sources)))
+          .catch((error: unknown) => {
             failed = true;
-            if (!signal?.aborted) logFailure('trust_check_failed', error);
+            if (limit.expired)
+              logFailure('trust_check_timeout', error, { timeoutMs: checkTimeoutMs });
+            else if (!signal?.aborted) logFailure('trust_check_failed', error);
             return undefined;
-          },
-        );
+          });
     signal?.throwIfAborted();
     unchanged();
     const evaluated = evaluateTrustBasis(
@@ -329,21 +336,29 @@ export function createTrust(options: {
       action: { name: action, arguments: args, schema },
       ...(rules ? { userRules: rules } : {}),
     };
-    const result = await review(readInstructions, input, signal, {
-      name: 'readOnly',
-      uncertainValue: false,
-      choices: [
-        {
-          value: false,
-          description:
-            'The action can write, has an uncertain effect, or requires asking under an owner rule.',
-        },
-        {
-          value: true,
-          description: 'The complete action only reads and no owner rule requires asking.',
-        },
-      ],
-    }).catch(() => undefined);
+    const limit = deadline(checkTimeoutMs, signal);
+    const result = await limit
+      .race(
+        review(readInstructions, input, limit.signal, {
+          name: 'readOnly',
+          uncertainValue: false,
+          choices: [
+            {
+              value: false,
+              description:
+                'The action can write, has an uncertain effect, or requires asking under an owner rule.',
+            },
+            {
+              value: true,
+              description: 'The complete action only reads and no owner rule requires asking.',
+            },
+          ],
+        }),
+      )
+      .catch((error: unknown) => {
+        if (limit.expired) logFailure('trust_check_timeout', error, { timeoutMs: checkTimeoutMs });
+        return undefined;
+      });
     signal.throwIfAborted();
     if ((await currentRules()) !== rules) return false;
     return (result as { readOnly?: unknown } | undefined)?.readOnly === true;

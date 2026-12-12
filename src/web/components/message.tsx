@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import {
   lazy,
   memo,
@@ -79,6 +80,7 @@ import { MessagePresentation } from './message-presentation';
 import { CardPickContext, type CardPick } from './card-pick-context';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
+import { captionOrText, voiceNotes } from '../lib/chat-messages';
 
 const BugReportCard = lazy(() =>
   import('./bug-report-card').then((m) => ({ default: m.BugReportCard })),
@@ -530,9 +532,8 @@ export const MessageBubble = memo(function MessageBubble({
       ? message.presentation
       : null;
   const visibleText =
-    (message.role === 'user' ? message.displayText : undefined) ??
-    message.audioCaption ??
-    message.text;
+    (message.role === 'user' ? message.displayText : undefined) ?? captionOrText(message);
+  const voice = voiceNotes(message);
   const hasCardChoices = Boolean(
     message.role === 'assistant' &&
     !streaming &&
@@ -947,7 +948,7 @@ export const MessageBubble = memo(function MessageBubble({
     setPanel(null);
     try {
       const visual = presentationSchema.safeParse(message.presentation);
-      const content = message.audioCaption ?? message.text;
+      const content = captionOrText(message);
       const text = visual.success ? `${content}\n\n${presentationText(visual.data)}` : content;
       if (markdown) await navigator.clipboard.writeText(text);
       else
@@ -1100,6 +1101,7 @@ export const MessageBubble = memo(function MessageBubble({
               {message.role === 'user' && message.attachments.length > 0 && (
                 <MessageAttachments attachments={message.attachments} />
               )}
+              {voice.length > 0 && <MessageAttachments attachments={voice} />}
               {card === 'approval' ? (
                 <ApprovalChoiceCard
                   approval={message.approval!}
@@ -1167,10 +1169,11 @@ export const MessageBubble = memo(function MessageBubble({
                 <MessageAttachments
                   attachments={message.attachments.filter(
                     (attachment) =>
-                      !message.presentation ||
-                      !presentationImages(message.presentation).some(
-                        (image) => image.artifactId === attachment.id,
-                      ),
+                      !voice.includes(attachment) &&
+                      (!message.presentation ||
+                        !presentationImages(message.presentation).some(
+                          (image) => image.artifactId === attachment.id,
+                        )),
                   )}
                 />
               )}

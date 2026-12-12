@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { CaptureResult, PostHog } from 'posthog-js';
 import { posthogConfig, type AnalyticsConfiguration } from '../../shared/analytics';
 import { modelProviders, type ModelProvider } from '../../shared/models';
@@ -377,6 +378,7 @@ const appOpenRoutes = new Set([
   '/prepared',
   '/usage',
   '/vault',
+  '/jarvis',
   '/artifacts',
   '/settings',
 ]);

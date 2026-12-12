@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { useEffect, useRef, useState } from 'react';
 import { requestAccountVersion } from '../lib/api';
 import { preserveRecordingSource } from '../lib/recording';
@@ -26,7 +27,7 @@ const durationLimit = 5 * 60_000;
 const byteLimit = 20 * 1024 * 1024;
 const microphonePreference = 'nod.microphone';
 
-function savedMicrophone() {
+export function savedMicrophone() {
   try {
     return localStorage.getItem(microphonePreference) ?? '';
   } catch {
@@ -62,7 +63,10 @@ async function waveRecording(file: File, context: AudioContext) {
   source.connect(offline.destination);
   source.start();
   const rendered = await offline.startRendering();
-  const samples = rendered.getChannelData(0);
+  return waveFile(rendered.getChannelData(0), file.lastModified);
+}
+
+export function waveFile(samples: Float32Array, lastModified = Date.now()) {
   const bytes = new ArrayBuffer(44 + samples.length * 2);
   const view = new DataView(bytes);
   const label = (offset: number, value: string) => {
@@ -85,10 +89,7 @@ async function waveRecording(file: File, context: AudioContext) {
     const value = Math.max(-1, Math.min(1, samples[index]));
     view.setInt16(44 + index * 2, value < 0 ? value * 0x8000 : value * 0x7fff, true);
   }
-  return new File([bytes], 'Voice message.wav', {
-    type: 'audio/wav',
-    lastModified: file.lastModified,
-  });
+  return new File([bytes], 'Voice message.wav', { type: 'audio/wav', lastModified });
 }
 
 function microphoneError(error: unknown) {

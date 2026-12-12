@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import type { Presentation } from '../src/shared/presentation.ts';
 import {
   choiceAnswerText,
@@ -61,6 +62,7 @@ import { createAnalytics, snapshotAnalytics } from '../src/server/analytics.ts';
 import { accessCookie, accessKey } from '../src/server/access.ts';
 import { suggestedTaskStatus } from '../src/web/lib/chat-messages.ts';
 import { moreIdeasLine } from '../src/shared/sender-apps.ts';
+import { spokenSentences } from '../src/server/jarvis.ts';
 
 test(
   'one thread runs every turn in order on the same session and workspace',
@@ -674,6 +676,24 @@ test(
           )
         )
           await context.createAudio!('Synthetic explicit voice reply');
+        if (context.prompt === 'jarvis-summary-fixture') {
+          context.delta('Synthetic first sentence. Synthetic sec', 'jarvis-stream');
+          context.delta('ond sentence.\n\nSynthetic details ', 'jarvis-stream');
+          context.delta('for the dashboard.', 'jarvis-stream');
+          await context.reply(
+            'Synthetic first sentence. Synthetic second sentence.\n\nSynthetic details for the dashboard.',
+            'jarvis-stream',
+          );
+          await assert.rejects(
+            context.createAudio!('Synthetic spoken summary. '.repeat(20)),
+            /at most 300 characters/,
+          );
+          return { status: 'succeeded' };
+        }
+        if (context.prompt === 'audio-paragraph-fixture') {
+          await context.reply('Synthetic paragraph for a spoken reply. '.repeat(10));
+          return { status: 'succeeded' };
+        }
         if (context.prompt === 'audio-follow-up-fixture') {
           await context.reply('The synthetic answer is ready.');
           await context.reply('Should I compare the other options?');
@@ -5682,7 +5702,7 @@ test(
           const assistantMessages = async (turnId: string) =>
             (
               await db.pool.query(
-                "SELECT id,text,attachments,reply_to_message_id FROM messages WHERE turn_id=$1 AND role='assistant' ORDER BY created_at,id",
+                "SELECT id,text,attachments,reply_to_message_id,audio_caption FROM messages WHERE turn_id=$1 AND role='assistant' ORDER BY created_at,id",
                 [turnId],
               )
             ).rows;
@@ -5788,6 +5808,64 @@ test(
             assert.equal(await turnStatus(failure.turnId), 'succeeded');
             assert.equal((await assistantMessages(failure.turnId)).length, 1);
             synthesisError = undefined;
+            audioReplyMode = 'never';
+            const beforeJarvis = spoken.length;
+            const summary = await thread.submitUserMessage('jarvis-summary-fixture', [clip], {
+              jarvis: true,
+            });
+            await waitFor(settled(summary.turnId));
+            assert.deepEqual(runs.find((run) => run.turnId === summary.turnId)!.speech, {
+              mode: 'never',
+              available: true,
+              jarvis: true,
+            });
+            assert.deepEqual(spoken.slice(beforeJarvis), [
+              'Synthetic first sentence.',
+              'Synthetic second sentence.',
+            ]);
+            assert.deepEqual(
+              (await assistantMessages(summary.turnId)).map((message) => [
+                message.text.split('\n')[0],
+                message.attachments.length,
+                message.audio_caption,
+              ]),
+              [
+                [
+                  'Synthetic first sentence. Synthetic second sentence.',
+                  2,
+                  'Synthetic first sentence.\nSynthetic second sentence.',
+                ],
+              ],
+            );
+            const short = await thread.submitUserMessage('audio-format-fixture', [clip], {
+              jarvis: true,
+            });
+            await waitFor(settled(short.turnId));
+            assert.deepEqual(spoken.slice(beforeJarvis + 2), ['See the update at the source.']);
+            assert.deepEqual(
+              (await assistantMessages(short.turnId)).map((message) => [
+                message.attachments.length,
+                message.audio_caption,
+              ]),
+              [[1, 'See the update at the source.']],
+            );
+            audioReplyMode = 'always';
+            const paragraph = await thread.submitUserMessage('audio-paragraph-fixture', [clip], {
+              jarvis: true,
+            });
+            await waitFor(settled(paragraph.turnId));
+            assert.deepEqual(spoken.slice(beforeJarvis + 3), [
+              Array(7).fill('Synthetic paragraph for a spoken reply.').join(' '),
+            ]);
+            const chatParagraph = await thread.submitUserMessage('audio-paragraph-fixture', [clip]);
+            await waitFor(settled(chatParagraph.turnId));
+            assert.equal(spoken.length, beforeJarvis + 5);
+            assert.deepEqual(
+              (await assistantMessages(chatParagraph.turnId)).map(
+                (message) => message.audio_caption,
+              ),
+              [null, null],
+            );
             synthesisGate = new Promise<void>((resolve) => {
               releaseSynthesis = resolve;
             });
@@ -14155,7 +14233,7 @@ const memoryFixture = async (tables: string[] = []) => {
   url.searchParams.set('options', `-c search_path=${schema}`);
   const pool = new pg.Pool({ connectionString: url.href });
   await pool.query(
-    "CREATE TABLE threads (id uuid PRIMARY KEY, owner_id text NOT NULL, archived_at timestamptz); CREATE TABLE messages (id uuid PRIMARY KEY, owner_id text NOT NULL, role text NOT NULL, text text NOT NULL, turn_id uuid, thread_id uuid, suggestions jsonb, approval_answer boolean, attachments jsonb NOT NULL DEFAULT '[]', bot_id uuid, created_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE turns (id uuid PRIMARY KEY, owner_id text NOT NULL, channel text, message_id uuid, withdrawn boolean NOT NULL DEFAULT false); CREATE TABLE preferences (owner_id text PRIMARY KEY, time_zone text); CREATE TABLE bots (id uuid PRIMARY KEY, owner_id text NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), archived_at timestamptz)",
+    "CREATE TABLE threads (id uuid PRIMARY KEY, owner_id text NOT NULL, archived_at timestamptz); CREATE TABLE messages (id uuid PRIMARY KEY, owner_id text NOT NULL, role text NOT NULL, text text NOT NULL, turn_id uuid, thread_id uuid, suggestions jsonb, approval_answer boolean, attachments jsonb NOT NULL DEFAULT '[]', bot_id uuid, jarvis boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE turns (id uuid PRIMARY KEY, owner_id text NOT NULL, channel text, message_id uuid, withdrawn boolean NOT NULL DEFAULT false); CREATE TABLE preferences (owner_id text PRIMARY KEY, time_zone text); CREATE TABLE bots (id uuid PRIMARY KEY, owner_id text NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), archived_at timestamptz)",
   );
   for (const table of tables) await pool.query(table);
   const ownerId = 'memory-fixture-owner';
@@ -14492,6 +14570,67 @@ type CuratorCall = {
   task: string;
   input: { messages?: unknown; memory?: string; area?: string };
 };
+
+test(
+  'remembering gives up when the memory model stalls and JARVIS saves without waiting',
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 30_000 },
+  async () => {
+    const { pool, ownerId, post, memory, close } = await memoryFixture();
+    const text = 'Tengo una cuenta sintética de recetas.';
+    let stalled = true;
+    const curator: MemoryCurator = {
+      id: 'fixture',
+      configured: true,
+      curate: async (request, signal) => {
+        if (stalled)
+          await new Promise((_, reject) =>
+            signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }),
+          );
+        const current = (request.input as { current: { m: number } }).current.m;
+        return {
+          ops: [
+            {
+              op: 'add',
+              area: 'about',
+              slug: 'recipes-account',
+              text,
+              m: [current],
+              quote: text,
+              sensitive: false,
+            },
+          ],
+        };
+      },
+    };
+    const learning = createMemoryLearning({
+      pool,
+      ownerId,
+      memory,
+      curator,
+      rememberTimeoutMs: 50,
+    });
+    try {
+      const started = performance.now();
+      const stuck = await learning.remember({}, (await post(text)).sourceMessageId);
+      assert.ok(performance.now() - started < 5_000);
+      assert.match(String((stuck as { notSaved?: string }).notSaved), /did not answer/);
+      assert.equal((await memory.load()).entries.length, 0);
+      stalled = false;
+      const spoken = await post(text);
+      await pool.query('UPDATE messages SET jarvis=true WHERE id=$1', [spoken.id]);
+      const answered = await learning.remember({}, spoken.sourceMessageId);
+      assert.equal((answered as { saving?: boolean }).saving, true);
+      for (let attempt = 0; attempt < 100 && !(await memory.load()).entries.length; attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(
+        (await memory.load()).entries.map((entry) => entry.text),
+        [text],
+      );
+    } finally {
+      await close();
+    }
+  },
+);
 
 const scriptedCurator = (configured = true) => {
   const calls: CuratorCall[] = [];
@@ -17484,3 +17623,21 @@ test(
     }
   },
 );
+
+test('JARVIS speaks only finished sentences of the first paragraph within the summary limit', () => {
+  assert.deepEqual(spokenSentences('Ya lo tengo. Busco el resto', false, 300), {
+    sentences: ['Ya lo tengo.'],
+    complete: false,
+  });
+  assert.deepEqual(spokenSentences('Listo. Son las **diez**\n\n- detalle', false, 300), {
+    sentences: ['Listo.', 'Son las diez'],
+    complete: true,
+  });
+  assert.deepEqual(spokenSentences('Mira [la guía](https://example.test) hoy', true, 300), {
+    sentences: ['Mira la guía hoy'],
+    complete: true,
+  });
+  const long = spokenSentences('Una frase sintética larga. '.repeat(20), false, 60);
+  assert.deepEqual(long.sentences, ['Una frase sintética larga.', 'Una frase sintética larga.']);
+  assert.equal(long.complete, true);
+});

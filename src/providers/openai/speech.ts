@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { randomUUID } from 'node:crypto';
 import type { SpeechProvider } from '../../ports/speech.ts';
 import type { ProviderUsageEvent } from '../../ports/provider-usage.ts';
@@ -79,13 +80,14 @@ export function createOpenAISpeechProvider(options: {
     get configured() {
       return options.configured?.() ?? Boolean(options.connection);
     },
-    async transcribe(audio, signal, report) {
+    async transcribe(audio, signal, report, settings) {
       signal?.throwIfAborted();
       const model = options.transcriptionModel || 'gpt-transcribe';
       return measured(model, 'transcribe', signal, report, async (usage) => {
         const body = new FormData();
         body.set('model', model);
         body.set('response_format', 'json');
+        if (settings?.language) body.set('language', settings.language);
         if (model === 'gpt-transcribe' || model === 'gpt-4o-transcribe-diarize')
           body.set('chunking_strategy', 'auto');
         body.set(
@@ -171,6 +173,7 @@ export function createOpenAISpeechProvider(options: {
             input: text,
             voice,
             response_format: 'opus',
+            ...(synthesis?.speed ? { speed: synthesis.speed } : {}),
           }),
         });
         if (!response.ok)

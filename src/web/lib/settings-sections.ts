@@ -1,12 +1,15 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import {
   Bell,
   Brain,
+  Gauge,
   KeyRound,
   ListChecks,
   Mic,
   Monitor,
   Settings,
   ShieldCheck,
+  Vault,
 } from '../components/icons';
 
 export const settingsSections = [
@@ -27,4 +30,13 @@ export const settingsSections = [
 
 export function isSettingsPage(path: string) {
   return settingsSections.some((section) => section.path === path);
+}
+
+export const settingsPages = [
+  { path: '/usage', label: 'Usage', icon: Gauge },
+  { path: '/vault', label: 'Vault', icon: Vault },
+] as const;
+
+export function isSettingsListPage(path: string) {
+  return settingsPages.some((page) => page.path === path);
 }

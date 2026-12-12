@@ -1,3 +1,4 @@
+// Modified for Nod versión Jarvis. Original: https://github.com/n8n-io/nod
 import { Tooltip } from '../components/tooltip';
 import { ResetChat } from '../components/reset-chat';
 import {
@@ -66,6 +67,7 @@ import {
   mergeMessages,
   messagesAreGrouped,
   suggestedTaskStatus,
+  captionOrText,
 } from '../lib/chat-messages';
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { Rise, prefersReducedMotion } from '../components/motion';
@@ -2681,9 +2683,7 @@ export function Chat({
     reply(message, quote) {
       taskReply.current = null;
       const preview =
-        (message.role === 'user' ? message.displayText : undefined) ??
-        message.audioCaption ??
-        message.text;
+        (message.role === 'user' ? message.displayText : undefined) ?? captionOrText(message);
       const text =
         preview.trim() || !message.presentation ? preview : presentationText(message.presentation);
       setReplyTo({
