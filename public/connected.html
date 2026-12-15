@@ -195,6 +195,12 @@
           } catch {}
         });
         document.title = `${title} · Nod`;
+        if (succeeded && !desktop)
+          window.setTimeout(() => {
+            try {
+              window.close();
+            } catch {}
+          }, 1500);
         try {
           history.replaceState(null, '', location.pathname);
         } catch {}

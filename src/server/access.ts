@@ -145,7 +145,8 @@ export function registerLocalAccess(
       connectionBridge ||
       (!desktop &&
         ((request.method === 'POST' && path === '/api/access') ||
-          (request.method === 'GET' && path === '/api/privacy')));
+          (request.method === 'GET' && path === '/api/privacy') ||
+          (request.method === 'GET' && path === '/api/jarvis/alive')));
     if (
       !open &&
       (path === '/api' ||

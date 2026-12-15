@@ -256,6 +256,7 @@ export function useJarvisListener({
     let active = true;
     let restart = 0;
     let recognition: Recognition | undefined;
+    let lastFinal = { text: '', at: 0 };
     const begin = () => {
       if (!active) return;
       recognition = new Engine();
@@ -263,14 +264,25 @@ export function useJarvisListener({
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
+      /* Chrome a veces vuelve a entregar como finales resultados que ya dio
+         (o el mismo fragmento corto en cada reinicio): «Jar Jar Jar…». Cada
+         índice final se acepta una sola vez y se descarta el fragmento que
+         repite exactamente al anterior en menos de 2 s. */
+      const done = new Set<number>();
       recognition.onresult = (event) => {
         let interim = '';
         for (let index = event.resultIndex; index < event.results.length; index++) {
           const result = event.results[index];
           const text = result[0].transcript.trim();
           if (!text) continue;
-          if (result.isFinal) handlers.current.final(text);
-          else interim += `${interim ? ' ' : ''}${text}`;
+          if (result.isFinal) {
+            if (done.has(index)) continue;
+            done.add(index);
+            const now = performance.now();
+            const same = text.toLowerCase() === lastFinal.text && now - lastFinal.at < 2000;
+            lastFinal = { text: text.toLowerCase(), at: now };
+            if (!same) handlers.current.final(text);
+          } else interim += `${interim ? ' ' : ''}${text}`;
         }
         handlers.current.interim(interim);
       };

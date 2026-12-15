@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -43,8 +45,12 @@ import {
   jarvisSendDelayChange,
 } from '../lib/jarvis-settings';
 import { plainText } from '../lib/markdown';
+import { securityCodeIn } from '../../shared/verification-code';
+
+type WaitKind = 'approval' | 'question' | 'verification' | 'payment';
+const affirmative =
+  /^\s*(s[ií]\b|dale|adelante|listo|ok(ay)?\b|compra|c[oó]mpral|sigue|contin[uú]a|paga|hazlo|procede)|aprobaci[oó]n|apruebo|autoriz/i;
 import { money } from '../lib/money';
-import { navigate } from '../lib/navigation';
 import { MessageText } from '../components/message';
 import {
   JarvisComposer,
@@ -53,6 +59,11 @@ import {
 } from '../components/jarvis-composer';
 import { Mic, MicOff, VolumeX } from '../components/icons';
 import './jarvis.css';
+
+const BrowserHandoff = lazy(() =>
+  import('../components/browser-handoff').then((m) => ({ default: m.BrowserHandoff })),
+);
+const Payment = lazy(() => import('./payment').then((m) => ({ default: m.Payment })));
 
 interface Request {
   id: string;
@@ -184,6 +195,9 @@ function Card({
   link,
   count,
   alert,
+  active,
+  live,
+  pulse,
   className,
   children,
 }: {
@@ -192,12 +206,25 @@ function Card({
   link: string;
   count?: number;
   alert?: boolean;
+  active?: boolean;
+  live?: boolean;
+  pulse?: string | number;
   className?: string;
   children: ReactNode;
 }) {
+  const [flash, setFlash] = useState(0);
+  const seen = useRef(pulse);
+  useEffect(() => {
+    if (pulse === seen.current) return;
+    seen.current = pulse;
+    if (!active) return;
+    setFlash((value) => value + 1);
+    const timer = setTimeout(() => setFlash(0), 950);
+    return () => clearTimeout(timer);
+  }, [pulse, active]);
   return (
     <section
-      className={`jarvis-card${alert ? ' jarvis-alert' : ''}${className ? ` ${className}` : ''}`}
+      className={`jarvis-card${alert ? ' jarvis-alert' : ''}${active ? ' jarvis-on' : ''}${live && active ? ' jarvis-live' : ''}${className ? ` ${className}` : ''}`}
       aria-label={title}
       data-link={link}
       style={{ '--i': index } as CSSProperties}
@@ -209,6 +236,7 @@ function Card({
         {count !== undefined && count > 0 && <em>{count}</em>}
       </h2>
       {children}
+      {flash > 0 && <i key={flash} className="jarvis-flash" aria-hidden="true" />}
     </section>
   );
 }
@@ -416,6 +444,47 @@ export function Jarvis({
 
   ended.current = playNext;
 
+  /* Una sola ventana de JARVIS a la vez. Si se abre o se usa otra pestaña con
+     JARVIS (por ejemplo la que deja abierta el inicio de sesión de una app),
+     la ventana anterior cierra el micrófono, se calla y queda en reposo. */
+  const pageId = useRef(crypto.randomUUID());
+  const [elsewhere, setElsewhere] = useState(false);
+  const claim = useRef<() => void>(() => {});
+  useEffect(() => {
+    let stopped = false;
+    const settle = (activeId: string) => {
+      if (stopped) return;
+      const mine = activeId === pageId.current;
+      setElsewhere(!mine);
+      if (!mine) {
+        setMicOpen(false);
+        silence();
+      }
+    };
+    const call = (path: string) =>
+      api<{ active: string }>(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pageId: pageId.current }),
+      })
+        .then((result) => settle(result.active))
+        .catch(() => {});
+    claim.current = () => void call('/api/jarvis/claim');
+    const onFocus = () => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) claim.current();
+    };
+    claim.current();
+    const beat = window.setInterval(() => void call('/api/jarvis/beat'), 2500);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      stopped = true;
+      window.clearInterval(beat);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [silence]);
+
   useEffect(() => {
     if (!speech?.synthesis || cueLoad.current) return;
     const controller = new AbortController();
@@ -476,6 +545,50 @@ export function Jarvis({
         : [],
     [exchange, state.messages],
   );
+  /* Lo que llega después desde una tarea en segundo plano («Listo, ya está
+     publicado…») también se dice en voz, sin que haya que preguntar. */
+  const openedAt = useRef(Date.now());
+  const lateVoiced = useRef(new Set<string>());
+  const lateVoice = useRef(Promise.resolve());
+  useEffect(() => {
+    if (!speech?.synthesis) return;
+    /* Solo la ventana que está a la vista habla, y solo lo que llega de una
+       tarea en segundo plano: las respuestas a lo que tú dijiste ya tienen
+       su voz en la ventana donde lo dijiste. */
+    if (document.visibilityState !== 'visible' || elsewhere) return;
+    const own = new Set(exchange?.turnIds ?? []);
+    const background = new Set(
+      state.turns.filter((turn) => turn.source !== 'user').map((turn) => turn.id),
+    );
+    for (const message of state.messages) {
+      if (message.role !== 'assistant' || lateVoiced.current.has(message.id)) continue;
+      if (Date.parse(message.createdAt) <= openedAt.current) continue;
+      if (!message.turnId || own.has(message.turnId) || !background.has(message.turnId)) continue;
+      if (message.attachments.some((file) => file.mimeType.startsWith('audio/'))) continue;
+      const full = plainText(message.text).replace(/\s+/g, ' ').trim();
+      if (!full) continue;
+      lateVoiced.current.add(message.id);
+      let text = full;
+      if (text.length > 300) {
+        const cut = text.slice(0, 300);
+        const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+        text = end > 80 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}…`;
+      }
+      lateVoice.current = lateVoice.current
+        .then(async () => {
+          const response = await apiResponse('/api/jarvis/say', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text, messageId: message.id }),
+          });
+          if (!response.ok) return;
+          queue.current.push({ url: URL.createObjectURL(await response.blob()), text });
+          if (playback.current?.element.paused !== false) playNext();
+        })
+        .catch(() => {});
+    }
+  }, [elsewhere, exchange, playNext, speech?.synthesis, state.messages, state.turns]);
+
   const streaming = exchange
     ? Object.values(streams)
         .filter((stream) => exchange.turnIds.includes(stream.turnId))
@@ -513,10 +626,43 @@ export function Jarvis({
     if (fresh && !speaking) playNext();
   }, [exchangeMessages, playNext, speaking]);
 
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [hiddenTakeover, setHiddenTakeover] = useState<string | null>(null);
+  const replyTargetRef = useRef<string | null>(null);
+  const pendingPaymentRef = useRef<string | null>(null);
+  const verificationRef = useRef<string[]>([]);
+  verificationRef.current = (state.verificationRequests ?? []).map((request) => request.id);
   const submit = useCallback(
-    async (text: string, attachments: { id: string; name: string; mimeType: string }[]) => {
+    async (
+      text: string,
+      attachments: { id: string; name: string; mimeType: string }[],
+      extra?: {
+        replyToMessageId: string;
+        approvalAnswer: { approvalId: string; approved: boolean };
+      },
+    ) => {
       const message = text.trim();
       if (!message && !attachments.length) return;
+      /* Con un pago abierto, un «adelante» no se envía: un mensaje nuevo
+         cerraría la solicitud de pago. El pago se aprueba en su formulario. */
+      if (!extra && pendingPaymentRef.current && affirmative.test(message) && message.length < 60) {
+        setNotice('Para pagar, toca «Revisar pago» en «Esperando por ti».');
+        void apiResponse('/api/jarvis/say', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            text: 'Para pagar, toca Revisar pago y escribe el código de seguridad de tu tarjeta.',
+            messageId: `pago-${Date.now()}`,
+          }),
+        })
+          .then(async (response) => {
+            if (!response.ok) return;
+            queue.current.push({ url: URL.createObjectURL(await response.blob()), text: '' });
+            if (playback.current?.element.paused !== false) playNext();
+          })
+          .catch(() => {});
+        return;
+      }
       const current = threadRef.current;
       const audio = phraseAudio.current;
       phraseAudio.current = [];
@@ -548,6 +694,14 @@ export function Jarvis({
             text: message,
             attachmentIds: attachments.map((file) => file.id),
             jarvis: true,
+            ...(extra
+              ? extra
+              : replyTargetRef.current && !pendingPaymentRef.current
+                ? { replyToMessageId: replyTargetRef.current }
+                : {}),
+            ...(!extra && securityCodeIn(message) && verificationRef.current.length === 1
+              ? { verificationRequestId: verificationRef.current[0] }
+              : {}),
           }),
         });
         setUnseenExpired(false);
@@ -833,6 +987,7 @@ export function Jarvis({
   }, [speaking, spoken]);
 
   const toggleMic = () => {
+    claim.current();
     ensurePlayback();
     setMicOpen((open) => !open);
   };
@@ -862,6 +1017,53 @@ export function Jarvis({
       .map((task) => ({ id: task.id, title: task.title, detail: task.now || null })),
   ].slice(0, 5);
 
+  /* Un pago del Baúl se aprueba en el formulario privado de Nod (/payments/…),
+     donde se escribe el código de seguridad. JARVIS lo muestra en su tarjeta. */
+  const waitingTurns = new Set(
+    state.turns.filter((turn) => turn.status === 'waiting').map((turn) => turn.id),
+  );
+  const paymentOpen = (state.verificationRequests ?? []).some(
+    (request) => request.kind === 'payment',
+  );
+  const paymentMessage = !paymentOpen
+    ? undefined
+    : [...state.messages]
+        .reverse()
+        .find(
+          (message) =>
+            message.role === 'assistant' &&
+            message.turnId !== null &&
+            waitingTurns.has(message.turnId) &&
+            /\/payments\/[A-Za-z0-9_-]+/.test(message.text),
+        );
+  const pendingPayment = paymentMessage
+    ? {
+        messageId: paymentMessage.id,
+        url: paymentMessage.text.match(/\/payments\/[A-Za-z0-9_-]+/)![0],
+        title: (() => {
+          const clean = paymentMessage.text.replace(/\\/g, '');
+          const amount = clean.match(/([\d.,]+\s*(USD|COP|EUR|US\$|dólares))/i)?.[1];
+          const shop = clean.match(/https?:\/\/(?:www\.)?([a-z0-9-]+)\./i)?.[1];
+          return `Pago${amount ? ` de ${amount}` : ''}${shop ? ` a ${shop[0].toUpperCase()}${shop.slice(1)}` : ''}`;
+        })(),
+      }
+    : null;
+  pendingPaymentRef.current = pendingPayment?.url ?? null;
+  /* Lo que pide tu mano (el navegador de Nod o el pago privado) se abre
+     dentro de JARVIS, a pantalla completa, con el micrófono al lado. */
+  const handoffTurn = state.turns.find(
+    (turn) => turn.handoffMessageId && (turn.status === 'waiting' || turn.status === 'running'),
+  );
+  const paymentId = pendingPayment?.url.split('/').pop() ?? null;
+  const takeover = handoffTurn
+    ? { kind: 'browser' as const, id: handoffTurn.id }
+    : paymentId
+      ? { kind: 'payment' as const, id: paymentId }
+      : null;
+  const takeoverKey = takeover ? `${takeover.kind}:${takeover.id}` : null;
+  const shown = takeoverKey !== null && hiddenTakeover !== takeoverKey;
+  const openPayment = (_url: string) => setHiddenTakeover(null);
+
   const waiting = [
     ...new Map(
       [
@@ -870,28 +1072,97 @@ export function Jarvis({
           .map((message) => ({
             id: message.id,
             title: message.approval!.title,
-            detail: 'Aprobación',
+            detail: 'Aprobación' as string | null,
+            kind: 'approval' as WaitKind,
+            messageId: message.id,
+            approvalId: message.approval!.id,
           })),
         ...(tasks.data ?? [])
           .filter((task) => task.status === 'needs_you')
-          .map((task) => ({ id: task.id, title: task.title, detail: task.question })),
+          .map((task) => ({
+            id: task.id,
+            title: task.title,
+            detail: task.question,
+            kind: 'question' as WaitKind,
+            messageId: task.questionMessageId ?? null,
+            approvalId: null,
+          })),
         ...state.messages
           .filter((message) => state.pendingAnswerChoiceMessageIds?.includes(message.id))
           .map((message) => ({
             id: message.id,
             title: plainText(message.text),
             detail: 'Pregunta',
+            kind: 'question' as WaitKind,
+            messageId: message.id,
+            approvalId: null,
           })),
-        ...(state.verificationRequests ?? []).map((request) => ({
-          id: request.id,
-          title: 'Verificación de pago',
-          detail: null,
-        })),
+        ...(pendingPayment
+          ? [
+              {
+                id: pendingPayment.messageId,
+                title: pendingPayment.title,
+                detail:
+                  'Toca «Revisar pago» y escribe el código de seguridad de tu tarjeta. No lo digas en voz alta.',
+                kind: 'payment' as WaitKind,
+                messageId: pendingPayment.messageId,
+                approvalId: null,
+              },
+            ]
+          : (state.verificationRequests ?? []).map((request) => ({
+              id: request.id,
+              title: 'Verificación de pago',
+              detail: 'Escribe el código en el recuadro. No lo digas en voz alta.',
+              kind: 'verification' as WaitKind,
+              messageId: null,
+              approvalId: null,
+            }))),
       ].map((item) => [item.id, item] as const),
     ).values(),
   ].slice(0, 5);
 
-  const waitingIds = waiting.map((item) => item.id).join(' ');
+  /* «Empezar de cero»: lo mismo que /clear en el chat de Nod. Cancela lo que
+     estaba pendiente, limpia la conversación y deja el panel vacío. */
+  const startOver = () => {
+    silence();
+    setHiddenTakeover(null);
+    void api('/api/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        threadId: threadRef.current.threadId,
+        chatClearedAt: threadRef.current.chatClearedAt ?? null,
+        clientMessageId: crypto.randomUUID(),
+        text: '/clear',
+        attachmentIds: [],
+      }),
+    })
+      .then(() => {
+        setExchange(undefined);
+        setNotice('');
+        return refresh();
+      })
+      .catch((cause: unknown) => setNotice(`No se pudo empezar de cero: ${errorMessage(cause)}`));
+  };
+  const focusComposer = () =>
+    document.querySelector<HTMLTextAreaElement>('.jarvis textarea')?.focus();
+  const decide = (id: string, messageId: string, approvalId: string, approved: boolean) => {
+    setDeciding(id);
+    void submit(approved ? 'Aprobado' : 'Rechazado', [], {
+      replyToMessageId: messageId,
+      approvalAnswer: { approvalId, approved },
+    }).finally(() => setDeciding((current) => (current === id ? null : current)));
+  };
+  const waitingIds = waiting
+    .filter((item) => item.kind !== 'question')
+    .map((item) => item.id)
+    .join(' ');
+  /* Lo que escribas o digas mientras una tarea te pregunta algo va como
+     respuesta a esa pregunta, igual que responderla en el chat. */
+  const replyTarget =
+    [...waiting].reverse().find((item) => item.kind === 'question' && item.messageId)?.messageId ??
+    null;
+  replyTargetRef.current = replyTarget;
   useEffect(() => {
     if (!tasks.data) return;
     const ids = waitingIds ? waitingIds.split(' ') : [];
@@ -919,6 +1190,8 @@ export function Jarvis({
   ];
 
   const today = trust.data?.month.daily.at(-1);
+  const planToday = trust.data?.month.planDaily?.at(-1) ?? 0;
+  const planOnly = !!trust.data && !(today ?? 0) && planToday > 0;
   const monthShare =
     trust.data?.limit && trust.data.limit.monthlyUsd > 0
       ? Math.min(1, trust.data.month.spentUsd / trust.data.limit.monthlyUsd)
@@ -927,10 +1200,16 @@ export function Jarvis({
   const model = configuration.data?.llmReady ? configuration.data.model : null;
   const lastRequest = exchange?.requests.at(-1);
 
-  const activeLinks = useMemo(
-    () => new Set([...(working.length ? ['working'] : []), ...(waiting.length ? ['waiting'] : [])]),
-    [working.length, waiting.length],
-  );
+  const usageActive = (today ?? 0) > 0 || planToday > 0;
+  const activeKey = [
+    ...(working.length ? ['working'] : []),
+    ...(waiting.length ? ['waiting'] : []),
+    ...(upcoming.length ? ['scheduled'] : []),
+    ...(usageActive ? ['usage'] : []),
+    ...(connectedApps.length ? ['apps'] : []),
+    ...(exchange ? ['answer'] : []),
+  ].join(',');
+  const activeLinks = useMemo(() => new Set(activeKey ? activeKey.split(',') : []), [activeKey]);
 
   useLayoutEffect(() => {
     const area = stage.current;
@@ -1074,6 +1353,62 @@ export function Jarvis({
       onPointerMove={tiltCards}
       onPointerLeave={resetTilt}
     >
+      {elsewhere && (
+        <div className="jarvis-elsewhere" role="dialog" aria-label="JARVIS en otra ventana">
+          <p>JARVIS está abierto en otra ventana.</p>
+          <button type="button" onClick={() => claim.current()}>
+            Usar JARVIS aquí
+          </button>
+        </div>
+      )}
+      {shown && takeover && (
+        <div className="jarvis-takeover" role="dialog" aria-label="JARVIS necesita tu mano">
+          <div className="jarvis-takeover-main">
+            <Suspense fallback={null}>
+              {takeover.kind === 'browser' ? (
+                <BrowserHandoff key={takeover.id} turnId={takeover.id} />
+              ) : (
+                <Payment id={takeover.id} embedded onClose={() => setHiddenTakeover(takeoverKey)} />
+              )}
+            </Suspense>
+          </div>
+          <aside className="jarvis-takeover-side">
+            <span className="jarvis-label">J.A.R.V.I.S.</span>
+            <p>
+              {takeover.kind === 'browser'
+                ? 'Tienes el control del navegador. Cuando termines, toca «Return to Nod» y sigo yo.'
+                : 'Revisa el total y escribe el código de seguridad de tu tarjeta. No lo digas en voz alta.'}
+            </p>
+            <button
+              type="button"
+              className="jarvis-button"
+              data-open={micOpen}
+              disabled={engine === 'local' && speech?.transcription === false}
+              onClick={toggleMic}
+            >
+              {micOpen ? (
+                <Mic size={16} aria-hidden="true" />
+              ) : (
+                <MicOff size={16} aria-hidden="true" />
+              )}
+              {micOpen ? 'Cerrar micrófono' : 'Abrir micrófono'}
+            </button>
+            {speaking && (
+              <button type="button" className="jarvis-button jarvis-ghost" onClick={silence}>
+                <VolumeX size={16} aria-hidden="true" />
+                Callar
+              </button>
+            )}
+            <button
+              type="button"
+              className="jarvis-button jarvis-ghost"
+              onClick={() => setHiddenTakeover(takeoverKey)}
+            >
+              Volver a JARVIS
+            </button>
+          </aside>
+        </div>
+      )}
       <div
         className="jarvis-board"
         style={
@@ -1105,7 +1440,13 @@ export function Jarvis({
         <div className="jarvis-stage" ref={stage}>
           <svg className="jarvis-links" aria-hidden="true">
             {links.map((link, index) => (
-              <g key={link.id} style={{ '--i': index } as CSSProperties}>
+              <g
+                key={link.id}
+                className={
+                  link.active ? `is-on${link.id === 'waiting' ? ' is-alert' : ''}` : undefined
+                }
+                style={{ '--i': index } as CSSProperties}
+              >
                 <path className="jarvis-link" d={link.d} pathLength={1} />
                 {link.active && <path className="jarvis-pulse" d={link.d} pathLength={1} />}
               </g>
@@ -1113,7 +1454,15 @@ export function Jarvis({
           </svg>
 
           <div className="jarvis-column jarvis-left">
-            <Card title="En curso" index={0} link="working" count={working.length}>
+            <Card
+              title="En curso"
+              index={0}
+              link="working"
+              count={working.length}
+              active={working.length > 0}
+              live
+              pulse={working.map((item) => item.id).join()}
+            >
               {working.length > 0 ? (
                 <ul>
                   {working.map((item) => (
@@ -1128,20 +1477,67 @@ export function Jarvis({
               )}
             </Card>
             <Card
-              title="Esperando tu aprobación"
+              title="Esperando por ti"
               index={1}
               link="waiting"
               count={waiting.length}
               alert={waiting.length > 0}
+              active={waiting.length > 0}
+              pulse={waiting.map((item) => item.id).join()}
             >
               {waiting.length > 0 ? (
                 <ul>
                   {waiting.map((item) => (
                     <li key={item.id}>
-                      <button type="button" onClick={() => navigate('/')}>
-                        <strong>{item.title}</strong>
-                        {item.detail && <span>{item.detail}</span>}
-                      </button>
+                      <strong>{item.title}</strong>
+                      {item.detail && <span>{item.detail}</span>}
+                      {item.kind === 'approval' && item.messageId && item.approvalId ? (
+                        <div className="jarvis-decide">
+                          <button
+                            type="button"
+                            className="jarvis-approve"
+                            disabled={deciding === item.id}
+                            onClick={() => decide(item.id, item.messageId!, item.approvalId!, true)}
+                          >
+                            Aprobar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deciding === item.id}
+                            onClick={() =>
+                              decide(item.id, item.messageId!, item.approvalId!, false)
+                            }
+                          >
+                            Rechazar
+                          </button>
+                        </div>
+                      ) : item.kind === 'payment' && pendingPayment ? (
+                        <div className="jarvis-decide">
+                          <button
+                            type="button"
+                            className="jarvis-approve"
+                            onClick={() => openPayment(pendingPayment.url)}
+                          >
+                            Revisar pago
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="jarvis-decide">
+                          {takeover?.kind === 'browser' && (
+                            <button
+                              type="button"
+                              className="jarvis-approve"
+                              onClick={() => setHiddenTakeover(null)}
+                            >
+                              Abrir navegador
+                            </button>
+                          )}
+                          <button type="button" onClick={focusComposer}>
+                            {item.kind === 'verification' ? 'Escribir el código' : 'Responder'}
+                          </button>
+                          <small>o dímelo por voz</small>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1149,7 +1545,14 @@ export function Jarvis({
                 <Empty source={tasks}>Nada esperando tu aprobación.</Empty>
               )}
             </Card>
-            <Card title="Programadas" index={2} link="scheduled" count={upcoming.length}>
+            <Card
+              title="Programadas"
+              index={2}
+              link="scheduled"
+              count={upcoming.length}
+              active={upcoming.length > 0}
+              pulse={upcoming.map((schedule) => schedule.id).join()}
+            >
               {upcoming.length > 0 ? (
                 <ul>
                   {upcoming.map((schedule) => (
@@ -1169,13 +1572,45 @@ export function Jarvis({
           </div>
 
           <div className="jarvis-center">
-            {fit.compact && waiting.length > 0 && (
-              <button type="button" className="jarvis-approval" onClick={() => navigate('/')}>
-                {waiting.length === 1
-                  ? '1 cosa espera tu aprobación'
-                  : `${waiting.length} cosas esperan tu aprobación`}
-                <span aria-hidden="true"> →</span>
-              </button>
+            {fit.compact && waiting[0] && (
+              <div className="jarvis-approval">
+                <strong>{waiting[0].title}</strong>
+                {waiting[0].kind === 'approval' && waiting[0].messageId && waiting[0].approvalId ? (
+                  <div className="jarvis-decide">
+                    <button
+                      type="button"
+                      className="jarvis-approve"
+                      disabled={deciding === waiting[0].id}
+                      onClick={() =>
+                        decide(waiting[0].id, waiting[0].messageId!, waiting[0].approvalId!, true)
+                      }
+                    >
+                      Aprobar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deciding === waiting[0].id}
+                      onClick={() =>
+                        decide(waiting[0].id, waiting[0].messageId!, waiting[0].approvalId!, false)
+                      }
+                    >
+                      Rechazar
+                    </button>
+                  </div>
+                ) : waiting[0].kind === 'payment' && pendingPayment ? (
+                  <div className="jarvis-decide">
+                    <button
+                      type="button"
+                      className="jarvis-approve"
+                      onClick={() => openPayment(pendingPayment.url)}
+                    >
+                      Revisar pago
+                    </button>
+                  </div>
+                ) : (
+                  <small>Respóndeme por voz o escribe aquí.</small>
+                )}
+              </div>
             )}
             <button
               type="button"
@@ -1246,6 +1681,16 @@ export function Jarvis({
                 )}
                 {micOpen ? 'Cerrar micrófono' : 'Abrir micrófono'}
               </button>
+              {(exchange || waiting.length > 0) && !speaking && (
+                <button
+                  type="button"
+                  className="jarvis-button jarvis-ghost"
+                  onClick={startOver}
+                  title="Cancela lo pendiente y limpia la conversación"
+                >
+                  Empezar de cero
+                </button>
+              )}
               {(hold || draft) && micOpen && !dictation && (
                 <button type="button" className="jarvis-button jarvis-ghost" onClick={sendDraft}>
                   Enviar ya
@@ -1288,13 +1733,20 @@ export function Jarvis({
           </div>
 
           <div className="jarvis-column jarvis-right">
-            <Card title="Uso de hoy" index={4} link="usage">
+            <Card
+              title="Uso de hoy"
+              index={4}
+              link="usage"
+              active={usageActive}
+              pulse={Math.round(((today ?? 0) + planToday) * 100)}
+            >
               {trust.data ? (
                 <>
-                  <p className="jarvis-figure">{money(today ?? 0)}</p>
+                  <p className="jarvis-figure">{money(planOnly ? planToday : (today ?? 0))}</p>
                   <span className="jarvis-caption">
-                    {money(trust.data.month.spentUsd)} este mes
-                    {trust.data.limit ? ` de ${money(trust.data.limit.monthlyUsd)}` : ''}
+                    {planOnly || (!trust.data.month.spentUsd && trust.data.month.planUsd > 0)
+                      ? `Cubierto por tu plan de ChatGPT, a precios de API · ${money(trust.data.month.planUsd)} este mes`
+                      : `${money(trust.data.month.spentUsd)} este mes${trust.data.limit ? ` de ${money(trust.data.limit.monthlyUsd)}` : ''}`}
                   </span>
                   {monthShare !== null && (
                     <div className="jarvis-bar">
@@ -1306,7 +1758,14 @@ export function Jarvis({
                 <Empty source={trust}>Sin datos de uso.</Empty>
               )}
             </Card>
-            <Card title="Apps conectadas" index={5} link="apps" count={connectedApps.length}>
+            <Card
+              title="Apps conectadas"
+              index={5}
+              link="apps"
+              count={connectedApps.length}
+              active={connectedApps.length > 0}
+              pulse={connectedApps.join()}
+            >
               {connectedApps.length > 0 ? (
                 <ul className="jarvis-chips">
                   {connectedApps.map((name) => (
@@ -1317,7 +1776,14 @@ export function Jarvis({
                 <Empty source={apps}>Ninguna app conectada.</Empty>
               )}
             </Card>
-            <Card title="Conversación" index={6} link="answer" className="jarvis-conversation">
+            <Card
+              title="Conversación"
+              index={6}
+              link="answer"
+              className="jarvis-conversation"
+              active={!!exchange}
+              pulse={`${exchange?.requests.at(-1)?.id ?? ''}:${answer ? 'done' : ''}`}
+            >
               {exchange ? (
                 <div className="jarvis-exchange">
                   <section>

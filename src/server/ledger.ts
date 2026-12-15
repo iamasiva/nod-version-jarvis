@@ -1275,7 +1275,8 @@ export function createLedger({
         [ownerId],
       ),
       pool.query(
-        `SELECT extract(day FROM created_at AT TIME ZONE ${zone})::int AS day,sum(cost_usd)::float8 AS cost
+        `SELECT extract(day FROM created_at AT TIME ZONE ${zone})::int AS day,sum(cost_usd)::float8 AS cost,
+           COALESCE(sum((details->>'estimateUsd')::float8) FILTER (WHERE ${planUsage}),0)::float8 AS plan
          FROM model_usage WHERE owner_id=$1 AND created_at>=${monthStart} GROUP BY 1`,
         [ownerId],
       ),
@@ -1306,7 +1307,12 @@ export function createLedger({
     const row = summary.rows[0];
     const elapsed = Math.min(row.days, Math.max(row.elapsed, 0));
     const days: number[] = Array.from({ length: row.today }, () => 0);
-    for (const { day, cost } of daily.rows) if (day <= days.length) days[day - 1] = cost ?? 0;
+    const planDays: number[] = Array.from({ length: row.today }, () => 0);
+    for (const { day, cost, plan } of daily.rows)
+      if (day <= days.length) {
+        days[day - 1] = cost ?? 0;
+        planDays[day - 1] = plan ?? 0;
+      }
     const spent = days.reduce((sum, value) => sum + value, 0);
     const outside = new Map<TrustOutside['kind'], number>();
     for (const { outside: turnless, category, operation, cost } of background.rows)
@@ -1338,6 +1344,7 @@ export function createLedger({
         forecastUsd: (spent / Math.max(elapsed, 1)) * row.days,
         planUsd: row.month_plan,
         daily: days,
+        planDaily: planDays,
         unpriced: row.unpriced,
         planUsage: row.plan_usage,
         backgroundUsd: background.rows.reduce((sum, item) => sum + item.cost, 0),

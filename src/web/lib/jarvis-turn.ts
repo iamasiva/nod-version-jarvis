@@ -52,10 +52,16 @@ export function waitBeforeSending(draft: string, delayMs = sendDelayMs) {
   return delayMs + (soundsUnfinished(draft) ? unfinishedExtraMs : 0);
 }
 
+/* Una palabra repetida más de 3 veces seguidas es un fallo del dictado,
+   no algo que alguien diga: «Jar Jar Jar Jar Jar» queda en «Jar». */
+export function collapseStutter(text: string) {
+  return text.replace(/(^|\s)(\S+)(?:\s+\2){3,}(?=\s|$)/giu, '$1$2');
+}
+
 export function joinDraft(current: string, addition: string) {
-  const next = addition.trim();
+  const next = collapseStutter(addition.trim());
   if (!next) return current;
   if (!current.trim()) return next;
   if (/\n[ \t]*$/.test(current)) return `${current.replace(/[ \t]+$/, '')}${next}`;
-  return `${current.replace(/\s+$/, '')} ${next}`;
+  return collapseStutter(`${current.replace(/\s+$/, '')} ${next}`);
 }

@@ -67,6 +67,26 @@ export function registerJarvis(
       })
       .catch(() => {});
   };
+  /* Una sola ventana de JARVIS a la vez, decidida aquí y no en el navegador:
+     así funciona aunque las ventanas estén en perfiles o navegadores distintos.
+     La ventana que se abre, se enfoca o abre el micrófono reclama el turno; las
+     demás lo ven en su latido y se apagan solas. */
+  let active = { id: '', at: 0 };
+  const pageInput = z.object({ pageId: z.string().min(8).max(64) }).strict();
+  app.post('/api/jarvis/claim', async (request) => {
+    const { pageId } = pageInput.parse(request.body);
+    active = { id: pageId, at: Date.now() };
+    return { active: active.id };
+  });
+  app.post('/api/jarvis/beat', async (request) => {
+    const { pageId } = pageInput.parse(request.body);
+    if (!active.id || Date.now() - active.at > 10_000) active = { id: pageId, at: Date.now() };
+    else if (active.id === pageId) active.at = Date.now();
+    return { active: active.id };
+  });
+  /* Solo dice si hay una ventana de JARVIS viva; lo usa el lanzador del Dock
+     para traerla al frente en vez de abrir otra. */
+  app.get('/api/jarvis/alive', async () => ({ alive: Date.now() - active.at < 8_000 }));
   app.post('/api/jarvis/transcribe', async (request) => {
     const { recording } = await readRecording(request);
     const text = await options.speech.transcribe(recording, undefined, undefined, {

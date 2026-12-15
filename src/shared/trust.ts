@@ -84,6 +84,7 @@ export interface TrustView extends TrustPage {
     forecastUsd: number;
     planUsd: number;
     daily: number[];
+    planDaily?: number[];
     unpriced: boolean;
     planUsage: boolean;
     backgroundUsd: number;

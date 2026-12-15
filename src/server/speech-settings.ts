@@ -167,6 +167,34 @@ export function registerSpeechSettings(
     const result = await audio;
     return reply.header('Cache-Control', 'no-store').type(result.mimeType).send(result.bytes);
   });
+  /* JARVIS dice en voz los mensajes que llegan después, desde tareas en
+     segundo plano, que el turno principal no alcanzó a vocalizar.
+     Puede haber varias ventanas de JARVIS abiertas (la principal y la del
+     atajo). Cada mensaje se dice una sola vez: la primera que lo pide lo
+     reclama y las demás reciben 409 y se quedan calladas. */
+  const said = new Set<string>();
+  app.post('/api/jarvis/say', async (request, reply) => {
+    const { text, messageId } = z
+      .object({ text: z.string().trim().min(1).max(600), messageId: z.string().max(64) })
+      .strict()
+      .parse(request.body);
+    if (said.has(messageId)) return reply.code(409).send({ error: 'Already spoken.' });
+    said.add(messageId);
+    if (said.size > 500) said.delete(said.values().next().value!);
+    const saved = await preferences.get();
+    const voice = saved.speechVoice ?? speech.defaultVoice;
+    if (!voice || !speech.voices.some((item) => item.id === voice))
+      return reply.code(400).send({ error: 'Choose an available voice.' });
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    reply.raw.once('close', stop);
+    try {
+      const audio = await speech.synthesize(text, controller.signal, { voice });
+      return reply.header('Cache-Control', 'no-store').type(audio.mimeType).send(audio.bytes);
+    } finally {
+      reply.raw.off('close', stop);
+    }
+  });
   app.addHook('preClose', async () => {
     preview?.abort();
     for (const controller of preparations) controller.abort();

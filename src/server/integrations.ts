@@ -2956,14 +2956,22 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
             }
           }
         }
-        const destination = options.callbackReturnTo ? 'desktop' : returnTo;
+        /* Una conexión iniciada desde el chat o JARVIS se hace en una pestaña
+           aparte. Si al terminar esa pestaña volviera a la app, quedaría una
+           segunda copia de Nod (y de JARVIS) escuchando y hablando. Termina en
+           la página de «conexión lista», que se cierra sola. */
+        const destination = options.callbackReturnTo
+          ? 'desktop'
+          : returnTo === 'chat'
+            ? 'window'
+            : returnTo;
         const completionPage = destination === 'window' || destination === 'desktop';
         return reply
           .header('Cache-Control', 'no-store')
           .header('Referrer-Policy', 'no-referrer')
           .redirect(
             new URL(
-              `${returnPaths[destination]}?connection=${outcome}${(destination === 'chat' || completionPage) && service ? `&service=${service}` : ''}${completionPage && service ? `&serviceName=${encodeURIComponent(serviceInfo(service).name)}` : ''}${completionPage && attempt ? `&attempt=${attempt}` : ''}${destination === 'desktop' ? '&desktop=1' : ''}`,
+              `${returnPaths[destination]}?connection=${outcome}${completionPage && service ? `&service=${service}` : ''}${completionPage && service ? `&serviceName=${encodeURIComponent(serviceInfo(service).name)}` : ''}${completionPage && attempt ? `&attempt=${attempt}` : ''}${destination === 'desktop' ? '&desktop=1' : ''}`,
               options.baseUrl,
             ).href,
           );

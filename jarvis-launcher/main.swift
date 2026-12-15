@@ -94,17 +94,36 @@ func waitUntil(_ seconds: Double, _ condition: () -> Bool) -> Bool {
   return condition()
 }
 
+// Pregunta a Nod si ya hay una ventana de JARVIS viva (late cada 2,5 s).
+func jarvisAlive() -> Bool {
+  var request = URLRequest(url: URL(string: "\(nodAddress)/api/jarvis/alive")!, timeoutInterval: 1.5)
+  request.cachePolicy = .reloadIgnoringLocalCacheData
+  let done = DispatchSemaphore(value: 0)
+  var alive = false
+  URLSession.shared.dataTask(with: request) { data, _, _ in
+    if let data, let text = String(data: data, encoding: .utf8) { alive = text.contains("\"alive\":true") }
+    done.signal()
+  }.resume()
+  _ = done.wait(timeout: .now() + 2)
+  return alive
+}
+
 func openJarvisWindow() {
   if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == chromeIdentifier }) {
     let script = """
       tell application id "\(chromeIdentifier)"
         repeat with candidate in windows
           try
-            if (URL of active tab of candidate) starts with "\(jarvisPage)" then
-              set index of candidate to 1
-              activate
-              return "found"
-            end if
+            set position to 0
+            repeat with page in tabs of candidate
+              set position to position + 1
+              if (URL of page) starts with "\(jarvisPage)" then
+                set active tab index of candidate to position
+                set index of candidate to 1
+                activate
+                return "found"
+              end if
+            end repeat
           end try
         end repeat
       end tell
@@ -112,6 +131,16 @@ func openJarvisWindow() {
       """
     var failure: NSDictionary?
     if NSAppleScript(source: script)?.executeAndReturnError(&failure).stringValue == "found" { return }
+  }
+  // Si ya hay un JARVIS abierto (aunque Chrome no deje verlo por AppleScript
+  // o esté en otro perfil), solo se trae Chrome al frente: nunca otra ventana.
+  // Tras un reinicio de Nod las ventanas tardan unos segundos en volver a latir.
+  for _ in 0..<8 {
+    if jarvisAlive() {
+      run("/usr/bin/open", ["-a", "Google Chrome"])
+      return
+    }
+    Thread.sleep(forTimeInterval: 0.75)
   }
   run("/usr/bin/open", ["-na", "Google Chrome", "--args", "--app=\(jarvisPage)"])
 }
